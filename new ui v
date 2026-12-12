@@ -294,6 +294,7 @@ if IsMobile then
 	local RoundStroke = Instance.new("UIStroke")
 	RoundStroke.Color = Color3.fromRGB(36, 40, 50)
 	RoundStroke.Thickness = 1.5
+	RoundStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	RoundStroke.Parent = RoundBtn
 
 	local btnDragging, btnMoved, btnInput = false, false, nil
@@ -402,7 +403,7 @@ local SubTitleLabel = Instance.new("TextLabel")
 SubTitleLabel.Size = UDim2.new(1, -38, 0, 15)
 SubTitleLabel.Position = UDim2.new(0, 36, 0, 23)
 SubTitleLabel.BackgroundTransparency = 1
-SubTitleLabel.Text = "Track System"
+SubTitleLabel.Text = "Vision System"
 SubTitleLabel.Font = Enum.Font.GothamMedium
 SubTitleLabel.TextSize = IsMobile and 11 or 12
 SubTitleLabel.TextColor3 = Color3.fromRGB(115, 122, 134)
@@ -458,7 +459,7 @@ local UserSub = Instance.new("TextLabel")
 UserSub.Size = UDim2.new(1, -(AvatarSize + 18), 0, 14)
 UserSub.Position = UDim2.new(0, AvatarSize + 14, 0, IsMobile and 24 or 28)
 UserSub.BackgroundTransparency = 1
-UserSub.Text = "Lifetime Premium..."
+UserSub.Text = "Vision User"
 UserSub.Font = Enum.Font.Gotham
 UserSub.TextSize = IsMobile and 10 or 11
 UserSub.TextColor3 = Color3.fromRGB(115, 122, 134)
