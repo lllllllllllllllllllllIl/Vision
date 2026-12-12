@@ -1,110 +1,322 @@
--- UNIVERSAL LOADER + AUDIO + 10s SMOOTH BLUE PROGRESS BAR
+--// VISION HUB — STEALTH LOADING BOX & UNIVERSAL LOADER (ROBLOX LUAU)
 
---// AUDIO SETUP
-local Sound = Instance.new("Sound")
-Sound.SoundId = "rbxassetid://6530245385"
-Sound.Volume = 1
-Sound.Looped = true
-Sound.Parent = game:GetService("SoundService")
-Sound:Play()
-
---// PROGRESS BAR GUI (10 seconds)
-local ScreenGui = Instance.new("ScreenGui", game.CoreGui)
-
--- Loading Logo
-local Logo = Instance.new("ImageLabel", ScreenGui)
-Logo.Size = UDim2.new(0, 150, 0, 150)
-Logo.Position = UDim2.new(0.5, -75, 0.35, 0)
-Logo.BackgroundTransparency = 1
-Logo.Image = "rbxassetid://130987286" -- You can replace with your uploaded version
-
--- Bar Background
-local BarFrame = Instance.new("Frame", ScreenGui)
-BarFrame.Size = UDim2.new(0.4, 0, 0.04, 0)
-BarFrame.Position = UDim2.new(0.3, 0, 0.75, 0)
-BarFrame.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
-BarFrame.BorderSizePixel = 0
-BarFrame.BackgroundTransparency = 0.2
-BarFrame.ClipsDescendants = true
-BarFrame.AnchorPoint = Vector2.new(0.5, 0.5)
-BarFrame.Position = UDim2.new(0.5, 0, 0.75, 0)
-BarFrame:SetAttribute("Corner", true)
-
-local Corner = Instance.new("UICorner", BarFrame)
-Corner.CornerRadius = UDim.new(0, 20)
-
--- Bar Fill (Light Blue)
-local BarFill = Instance.new("Frame", BarFrame)
-BarFill.Size = UDim2.new(0, 0, 1, 0)
-BarFill.BackgroundColor3 = Color3.fromRGB(0, 170, 255)
-BarFill.BorderSizePixel = 0
-
-local FillCorner = Instance.new("UICorner", BarFill)
-FillCorner.CornerRadius = UDim.new(0, 20)
-
--- Smooth Tween Fill Over 10 Seconds
+local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
-local TweenInfoFill = TweenInfo.new(
-    5,                 -- 5 seconds
-    Enum.EasingStyle.Sine,
-    Enum.EasingDirection.Out
-)
+local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
 
-TweenService:Create(BarFill, TweenInfoFill, {Size = UDim2.new(1, 0, 1, 0)}):Play()
+local LocalPlayer = Players.LocalPlayer
 
---// AFTER 10 SECONDS → RUN LOADER
-task.delay(5, function()
-    print("Vision Hub Loaded")
+--// STEALTH & DIAGNOSTIC FLAGS
+local STEALTH = {
+	DebugLogs = false,   -- Set true only while testing
+	EnableAudio = false, -- Keep false to avoid SoundService / asset detection
+}
 
-    ScreenGui:Destroy()
+local function log(...)
+	if STEALTH.DebugLogs then
+		print(...)
+	end
+end
 
-    local GameId = game.GameId
+--// SAFELY RESOLVE GUI CONTAINER (gethui -> CoreGui -> PlayerGui)
+local function getGuiParent()
+	if typeof(gethui) == "function" then
+		local ok, hidden = pcall(gethui)
+		if ok and hidden then
+			return hidden
+		end
+	end
 
-    local GameScripts = {
-        [10626173027] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/4/refs/heads/main/paid",
-        [3150475059] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/67/refs/heads/main/paid%20gui",
-        [6505338302] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/12/refs/heads/main/Paid",
-        [184199275]  = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/8/refs/heads/main/paid",
-        [6260656796] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/1/refs/heads/main/paid",
-        [4931927012] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/2/refs/heads/main/paid",
-        [9032167172] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/3/refs/heads/main/paid",
-        [7019951094] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/4/refs/heads/main/paid",
-        [7884563721] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/5/refs/heads/main/paid",
-        [5379950946] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/6/refs/heads/main/paid",
-        [5462326700] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/14/refs/heads/main/gui",
-        [9908641400] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/9/refs/heads/main/paid",
-        [9201754887] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/10/refs/heads/main/free%20and%20paid",
-        [4810910714] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/11/refs/heads/main/freeandpaid",
-        [10034841611] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/13/refs/heads/main/freenpaid", -- Hoop Nation 2
-        [5370286620] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/15/refs/heads/main/gui",
-        [7080485734] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/16/refs/heads/main/gui",
-        [2931782391] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/hp-life/refs/heads/main/gui",
-        [7529591378] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/17/refs/heads/main/paid", -- Practical Basketball
-        [9737233862] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/18/refs/heads/main/gui", -- Elite Hoops
-        [2459091562] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/19/refs/heads/main/gui", -- RH2
-        [10476380360] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/20/refs/heads/main/gui", -- SEQUENCE BASKETBALL
-        [9925603818] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/21/refs/heads/main/gui", -- MIDNIGHT HOOPS
-    }
+	local ok, core = pcall(function()
+		return game:GetService("CoreGui")
+	end)
+	if ok and core then
+		local testOk = pcall(function()
+			local f = Instance.new("Folder")
+			f.Parent = core
+			f:Destroy()
+		end)
+		if testOk then
+			return core
+		end
+	end
 
-    local function Load(url)
-        local success, err = pcall(function()
-            loadstring(game:HttpGet(url, true))()
-        end)
+	return LocalPlayer:WaitForChild("PlayerGui")
+end
 
-        if not success then
-            warn("[LOADER ERROR]:", err)
-        end
-    end
+local GuiParent = getGuiParent()
 
-    if GameScripts[GameId] then
-        Load(GameScripts[GameId])
-    else
-        warn("No script mapped for UniverseId:", GameId)
-    end
+-- Clean up any previous loader instance via environment reference
+local env = (typeof(getgenv) == "function" and getgenv()) or _G
+if env.__VH_LOADER_GUI and env.__VH_LOADER_GUI.Parent then
+	env.__VH_LOADER_GUI:Destroy()
+end
+
+--// ORIGINAL GAME SCRIPTS TABLE (PRESERVED)
+local GameId = game.GameId
+
+local GameScripts = {
+	[10626173027] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/4/refs/heads/main/paid",
+	[3150475059] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/67/refs/heads/main/paid%20gui",
+	[6505338302] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/12/refs/heads/main/Paid",
+	[184199275]  = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/8/refs/heads/main/paid",
+	[6260656796] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/1/refs/heads/main/paid",
+	[4931927012] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/2/refs/heads/main/paid",
+	[9032167172] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/3/refs/heads/main/paid",
+	[7019951094] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/4/refs/heads/main/paid",
+	[7884563721] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/5/refs/heads/main/paid",
+	[5379950946] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/6/refs/heads/main/paid",
+	[5462326700] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/14/refs/heads/main/gui",
+	[9908641400] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/9/refs/heads/main/paid",
+	[9201754887] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/10/refs/heads/main/free%20and%20paid",
+	[4810910714] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/11/refs/heads/main/freeandpaid",
+	[10034841611] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/13/refs/heads/main/freenpaid", -- Hoop Nation 2
+	[5370286620] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/15/refs/heads/main/gui",
+	[7080485734] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/16/refs/heads/main/gui",
+	[2931782391] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/hp-life/refs/heads/main/gui",
+	[7529591378] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/17/refs/heads/main/paid", -- Practical Basketball
+	[9737233862] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/18/refs/heads/main/gui", -- Elite Hoops
+	[2459091562] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/19/refs/heads/main/gui", -- RH2
+	[10476380360] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/20/refs/heads/main/gui", -- SEQUENCE BASKETBALL
+	[9925603818] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/21/refs/heads/main/gui", -- MIDNIGHT HOOPS
+}
+
+--// DESIGN TOKENS
+local Theme = {
+	BgDeep        = Color3.fromRGB(7, 10, 16),
+	CardBg        = Color3.fromRGB(16, 23, 37),
+	CardElevated  = Color3.fromRGB(22, 31, 49),
+	InputBg       = Color3.fromRGB(13, 19, 31),
+	BorderSubtle  = Color3.fromRGB(32, 46, 72),
+	TextPrimary   = Color3.fromRGB(244, 247, 252),
+	TextSecondary = Color3.fromRGB(148, 163, 184),
+	AccentBlue    = Color3.fromRGB(0, 170, 255),
+	AccentCyan    = Color3.fromRGB(56, 214, 255),
+}
+
+local function tween(obj, info, props)
+	local t = TweenService:Create(obj, info, props)
+	t:Play()
+	return t
+end
+
+local function addCorner(parent, radius)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, radius or 12)
+	c.Parent = parent
+	return c
+end
+
+local function addStroke(parent, color, thickness, transparency)
+	local s = Instance.new("UIStroke")
+	s.Color = color or Theme.BorderSubtle
+	s.Thickness = thickness or 1
+	s.Transparency = transparency or 0.25
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	s.Parent = parent
+	return s
+end
+
+--// ROOT SCREENGUI (RANDOMIZED NAME)
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = HttpService:GenerateGUID(false)
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.Parent = GuiParent
+env.__VH_LOADER_GUI = ScreenGui
+
+--// OPTIONAL AUDIO (OFF BY DEFAULT, PARENTED INSIDE SCREENGUI)
+local Sound
+if STEALTH.EnableAudio then
+	Sound = Instance.new("Sound")
+	Sound.Name = HttpService:GenerateGUID(false)
+	Sound.SoundId = "rbxassetid://6530245385"
+	Sound.Volume = 1
+	Sound.Looped = true
+	Sound.Parent = ScreenGui
+	Sound:Play()
+end
+
+--// LOADING BOX OVERLAY
+local Overlay = Instance.new("Frame")
+Overlay.Name = HttpService:GenerateGUID(false)
+Overlay.Size = UDim2.fromScale(1, 1)
+Overlay.BackgroundColor3 = Theme.BgDeep
+Overlay.BackgroundTransparency = 0.08
+Overlay.BorderSizePixel = 0
+Overlay.ZIndex = 50
+Overlay.Parent = ScreenGui
+
+local AmbientGlow = Instance.new("Frame")
+AmbientGlow.Size = UDim2.fromOffset(420, 420)
+AmbientGlow.Position = UDim2.fromScale(0.5, 0.45)
+AmbientGlow.AnchorPoint = Vector2.new(0.5, 0.5)
+AmbientGlow.BackgroundColor3 = Theme.AccentBlue
+AmbientGlow.BackgroundTransparency = 0.92
+AmbientGlow.BorderSizePixel = 0
+AmbientGlow.ZIndex = 50
+AmbientGlow.Parent = Overlay
+addCorner(AmbientGlow, 210)
+
+local Box = Instance.new("Frame")
+Box.Name = HttpService:GenerateGUID(false)
+Box.Size = UDim2.fromOffset(440, 270)
+Box.Position = UDim2.fromScale(0.5, 0.5)
+Box.AnchorPoint = Vector2.new(0.5, 0.5)
+Box.BackgroundColor3 = Theme.CardBg
+Box.BackgroundTransparency = 0.08
+Box.BorderSizePixel = 0
+Box.ZIndex = 51
+Box.Parent = Overlay
+addCorner(Box, 18)
+addStroke(Box, Theme.AccentBlue, 1.2, 0.45)
+
+local BoxGrad = Instance.new("UIGradient")
+BoxGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(24, 36, 58)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(12, 17, 28)),
+})
+BoxGrad.Rotation = 135
+BoxGrad.Parent = Box
+
+local LogoBadge = Instance.new("Frame")
+LogoBadge.Size = UDim2.fromOffset(72, 72)
+LogoBadge.Position = UDim2.new(0.5, 0, 0, 32)
+LogoBadge.AnchorPoint = Vector2.new(0.5, 0)
+LogoBadge.BackgroundColor3 = Theme.CardElevated
+LogoBadge.BorderSizePixel = 0
+LogoBadge.ZIndex = 52
+LogoBadge.Parent = Box
+addCorner(LogoBadge, 16)
+addStroke(LogoBadge, Theme.AccentBlue, 1.5, 0.25)
+
+local LogoGlyph = Instance.new("TextLabel")
+LogoGlyph.Size = UDim2.fromScale(1, 1)
+LogoGlyph.BackgroundTransparency = 1
+LogoGlyph.Font = Enum.Font.GothamBold
+LogoGlyph.Text = "◈"
+LogoGlyph.TextColor3 = Theme.AccentCyan
+LogoGlyph.TextSize = 30
+LogoGlyph.ZIndex = 53
+LogoGlyph.Parent = LogoBadge
+
+local TitleLabel = Instance.new("TextLabel")
+TitleLabel.Size = UDim2.new(1, -32, 0, 28)
+TitleLabel.Position = UDim2.new(0.5, 0, 0, 114)
+TitleLabel.AnchorPoint = Vector2.new(0.5, 0)
+TitleLabel.BackgroundTransparency = 1
+TitleLabel.Font = Enum.Font.GothamBold
+TitleLabel.Text = "VISION HUB"
+TitleLabel.TextColor3 = Theme.TextPrimary
+TitleLabel.TextSize = 20
+TitleLabel.ZIndex = 52
+TitleLabel.Parent = Box
+
+local SubLabel = Instance.new("TextLabel")
+SubLabel.Size = UDim2.new(1, -32, 0, 20)
+SubLabel.Position = UDim2.new(0.5, 0, 0, 142)
+SubLabel.AnchorPoint = Vector2.new(0.5, 0)
+SubLabel.BackgroundTransparency = 1
+SubLabel.Font = Enum.Font.Gotham
+SubLabel.Text = "Initializing universal loader..."
+SubLabel.TextColor3 = Theme.TextSecondary
+SubLabel.TextSize = 13
+SubLabel.ZIndex = 52
+SubLabel.Parent = Box
+
+local BarFrame = Instance.new("Frame")
+BarFrame.Size = UDim2.new(1, -64, 0, 12)
+BarFrame.Position = UDim2.new(0.5, 0, 0, 184)
+BarFrame.AnchorPoint = Vector2.new(0.5, 0)
+BarFrame.BackgroundColor3 = Theme.InputBg
+BarFrame.BorderSizePixel = 0
+BarFrame.ClipsDescendants = true
+BarFrame.ZIndex = 52
+BarFrame.Parent = Box
+addCorner(BarFrame, 6)
+addStroke(BarFrame, Theme.BorderSubtle, 1, 0.2)
+
+local BarFill = Instance.new("Frame")
+BarFill.Size = UDim2.new(0, 0, 1, 0)
+BarFill.BackgroundColor3 = Theme.AccentBlue
+BarFill.BorderSizePixel = 0
+BarFill.ZIndex = 53
+BarFill.Parent = BarFrame
+addCorner(BarFill, 6)
+
+local FillGrad = Instance.new("UIGradient")
+FillGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Theme.AccentBlue),
+	ColorSequenceKeypoint.new(1, Theme.AccentCyan),
+})
+FillGrad.Parent = BarFill
+
+local ProgressPercent = Instance.new("TextLabel")
+ProgressPercent.Size = UDim2.new(1, -64, 0, 20)
+ProgressPercent.Position = UDim2.new(0.5, 0, 0, 206)
+ProgressPercent.AnchorPoint = Vector2.new(0.5, 0)
+ProgressPercent.BackgroundTransparency = 1
+ProgressPercent.Font = Enum.Font.GothamMedium
+ProgressPercent.Text = "0%"
+ProgressPercent.TextColor3 = Theme.AccentCyan
+ProgressPercent.TextSize = 12
+ProgressPercent.ZIndex = 52
+ProgressPercent.Parent = Box
+
+--// SMOOTH PROGRESS TWEEN
+local LoadDuration = 5
+tween(BarFill, TweenInfo.new(LoadDuration, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+	Size = UDim2.new(1, 0, 1, 0),
+})
+
+local startClock = os.clock()
+local pctConn
+pctConn = RunService.RenderStepped:Connect(function()
+	local elapsed = os.clock() - startClock
+	local alpha = math.clamp(elapsed / LoadDuration, 0, 1)
+	local eased = 1 - math.cos((alpha * math.pi) / 2)
+	ProgressPercent.Text = string.format("%d%%", math.floor(eased * 100 + 0.5))
+	if alpha >= 1 then
+		pctConn:Disconnect()
+	end
 end)
 
---// AFTER 60 SECONDS → STOP AUDIO
-task.delay(5, function()
-    Sound:Stop()
-    print("Vision Hub Music Stopped by kosta")
+--// UNIVERSAL LOADER RUNNER
+local function RunUniversalLoader()
+	log("Vision Hub Loaded")
+
+	local url = GameScripts[GameId]
+	if not url then
+		log("No script mapped for UniverseId:", GameId)
+		return
+	end
+
+	local success, err = pcall(function()
+		loadstring(game:HttpGet(url, true))()
+	end)
+
+	if not success then
+		log("[LOADER ERROR]:", err)
+	end
+end
+
+--// FINISH LOADING BOX & RUN GAME SCRIPT
+task.delay(LoadDuration, function()
+	SubLabel.Text = "Launching script..."
+	tween(Overlay, TweenInfo.new(0.25), { BackgroundTransparency = 1 })
+	tween(Box, TweenInfo.new(0.25), { BackgroundTransparency = 1 })
+	task.wait(0.25)
+	ScreenGui:Destroy()
+	RunUniversalLoader()
 end)
+
+if Sound then
+	task.delay(60, function()
+		if Sound and Sound.Playing then
+			Sound:Stop()
+			log("Vision Hub Music Stopped by kosta")
+		end
+	end)
+end
