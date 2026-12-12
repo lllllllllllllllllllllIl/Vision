@@ -13,7 +13,6 @@ local humanoid = character:WaitForChild("Humanoid")
 local hrp = character:WaitForChild("HumanoidRootPart")
 
 local IsMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
-local VisionLogoAssetId = ""
 
 local Themes = {
 	["Purple"] = { Accent = Color3.fromRGB(147, 51, 234), TabBg = Color3.fromRGB(32, 19, 48), Hex = "#9333EA" },
@@ -47,75 +46,6 @@ local ControlUpdaters = {}
 
 local function RegisterTheme(obj, prop, themeKey)
 	table.insert(ThemeElements, { Object = obj, Property = prop, Key = themeKey })
-end
-
-local function CreateVisionEmblem(parent, sizeScale, showSubtext)
-	local holder = Instance.new("Frame")
-	holder.Size = sizeScale or UDim2.new(1, 0, 1, 0)
-	holder.Position = UDim2.new(0, 0, 0, 0)
-	holder.BackgroundTransparency = 1
-	holder.Parent = parent
-
-	if VisionLogoAssetId ~= "" then
-		local img = Instance.new("ImageLabel")
-		img.Size = showSubtext and UDim2.new(1, 0, 0.78, 0) or UDim2.new(0.76, 0, 0.76, 0)
-		img.Position = showSubtext and UDim2.new(0, 0, 0, 0) or UDim2.new(0.12, 0, 0.12, 0)
-		img.BackgroundTransparency = 1
-		img.Image = VisionLogoAssetId
-		img.ScaleType = Enum.ScaleType.Fit
-		img.Parent = holder
-		return holder
-	end
-
-	local eyeBox = Instance.new("Frame")
-	eyeBox.Size = UDim2.new(0.76, 0, 0.52, 0)
-	eyeBox.Position = UDim2.new(0.12, 0, 0.24, 0)
-	eyeBox.BackgroundTransparency = 1
-	eyeBox.Parent = holder
-
-	local eyeOutline = Instance.new("Frame")
-	eyeOutline.Size = UDim2.new(1, 0, 1, 0)
-	eyeOutline.BackgroundColor3 = Color3.fromRGB(14, 15, 19)
-	eyeOutline.BorderSizePixel = 0
-	eyeOutline.Parent = eyeBox
-
-	local eyeCorner = Instance.new("UICorner")
-	eyeCorner.CornerRadius = UDim.new(1, 0)
-	eyeCorner.Parent = eyeOutline
-
-	local eyeStroke = Instance.new("UIStroke")
-	eyeStroke.Color = Color3.fromRGB(245, 247, 250)
-	eyeStroke.Thickness = 2
-	eyeStroke.Parent = eyeOutline
-
-	local irisRing = Instance.new("Frame")
-	irisRing.Size = UDim2.new(0.56, 0, 0.88, 0)
-	irisRing.Position = UDim2.new(0.22, 0, 0.06, 0)
-	irisRing.BackgroundTransparency = 1
-	irisRing.Parent = eyeOutline
-
-	local irisCorner = Instance.new("UICorner")
-	irisCorner.CornerRadius = UDim.new(1, 0)
-	irisCorner.Parent = irisRing
-
-	local irisStroke = Instance.new("UIStroke")
-	irisStroke.Color = AccentColor
-	irisStroke.Thickness = 2
-	irisStroke.Parent = irisRing
-	RegisterTheme(irisStroke, "Color", "Accent")
-
-	local pupil = Instance.new("Frame")
-	pupil.Size = UDim2.new(0.45, 0, 0.45, 0)
-	pupil.Position = UDim2.new(0.275, 0, 0.275, 0)
-	pupil.BackgroundColor3 = Color3.fromRGB(245, 247, 250)
-	pupil.BorderSizePixel = 0
-	pupil.Parent = irisRing
-
-	local pupilCorner = Instance.new("UICorner")
-	pupilCorner.CornerRadius = UDim.new(1, 0)
-	pupilCorner.Parent = pupil
-
-	return holder
 end
 
 local BaseFolder = "VisionHub"
@@ -348,7 +278,10 @@ if IsMobile then
 	SquircleBtn.Position = UDim2.new(0, 16, 0.5, -26)
 	SquircleBtn.BackgroundColor3 = Color3.fromRGB(14, 15, 19)
 	SquircleBtn.BorderSizePixel = 0
-	SquircleBtn.Text = ""
+	SquircleBtn.Text = "👁️"
+	SquircleBtn.Font = Enum.Font.GothamBold
+	SquircleBtn.TextSize = 24
+	SquircleBtn.TextColor3 = Color3.fromRGB(245, 247, 250)
 	SquircleBtn.AutoButtonColor = false
 	SquircleBtn.ZIndex = 45
 	SquircleBtn.Parent = ScreenGui
@@ -361,8 +294,6 @@ if IsMobile then
 	SquircleStroke.Color = Color3.fromRGB(36, 40, 50)
 	SquircleStroke.Thickness = 1.5
 	SquircleStroke.Parent = SquircleBtn
-
-	CreateVisionEmblem(SquircleBtn, UDim2.new(1, 0, 1, 0), false)
 
 	local btnDragging, btnMoved, btnInput = false, false, nil
 	local btnDragStart, btnOrigin = Vector2.zero, UDim2.new()
@@ -442,16 +373,21 @@ BrandFrame.Position = UDim2.new(0, 12, 0, 10)
 BrandFrame.BackgroundTransparency = 1
 BrandFrame.Parent = Sidebar
 
-local LogoBadgeHolder = Instance.new("Frame")
-LogoBadgeHolder.Size = UDim2.new(0, 38, 0, 38)
-LogoBadgeHolder.Position = UDim2.new(0, 0, 0, 2)
-LogoBadgeHolder.BackgroundTransparency = 1
-LogoBadgeHolder.Parent = BrandFrame
-CreateVisionEmblem(LogoBadgeHolder, UDim2.new(1, 0, 1, 0), false)
+local LogoBadge = Instance.new("TextLabel")
+LogoBadge.Size = UDim2.new(0, 34, 0, 34)
+LogoBadge.Position = UDim2.new(0, 0, 0, 4)
+LogoBadge.BackgroundTransparency = 1
+LogoBadge.Text = "VH"
+LogoBadge.Font = Enum.Font.GothamBlack
+LogoBadge.TextSize = IsMobile and 20 or 24
+LogoBadge.TextColor3 = AccentColor
+LogoBadge.TextXAlignment = Enum.TextXAlignment.Left
+LogoBadge.Parent = BrandFrame
+RegisterTheme(LogoBadge, "TextColor3", "Accent")
 
 local TitleLabel = Instance.new("TextLabel")
-TitleLabel.Size = UDim2.new(1, -42, 0, 18)
-TitleLabel.Position = UDim2.new(0, 42, 0, 5)
+TitleLabel.Size = UDim2.new(1, -38, 0, 18)
+TitleLabel.Position = UDim2.new(0, 36, 0, 5)
 TitleLabel.BackgroundTransparency = 1
 TitleLabel.RichText = true
 TitleLabel.Text = 'vision<font color="#9333EA">hub</font>'
@@ -462,8 +398,8 @@ TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
 TitleLabel.Parent = BrandFrame
 
 local SubTitleLabel = Instance.new("TextLabel")
-SubTitleLabel.Size = UDim2.new(1, -42, 0, 15)
-SubTitleLabel.Position = UDim2.new(0, 42, 0, 23)
+SubTitleLabel.Size = UDim2.new(1, -38, 0, 15)
+SubTitleLabel.Position = UDim2.new(0, 36, 0, 23)
 SubTitleLabel.BackgroundTransparency = 1
 SubTitleLabel.Text = "Track System"
 SubTitleLabel.Font = Enum.Font.GothamMedium
