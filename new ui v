@@ -272,37 +272,38 @@ local function Notify(msg)
 end
 
 if IsMobile then
-	local SquircleBtn = Instance.new("TextButton")
-	SquircleBtn.Name = "MobileVisionToggle"
-	SquircleBtn.Size = UDim2.new(0, 52, 0, 52)
-	SquircleBtn.Position = UDim2.new(0, 16, 0.5, -26)
-	SquircleBtn.BackgroundColor3 = Color3.fromRGB(14, 15, 19)
-	SquircleBtn.BorderSizePixel = 0
-	SquircleBtn.Text = "👁️"
-	SquircleBtn.Font = Enum.Font.GothamBold
-	SquircleBtn.TextSize = 24
-	SquircleBtn.TextColor3 = Color3.fromRGB(245, 247, 250)
-	SquircleBtn.AutoButtonColor = false
-	SquircleBtn.ZIndex = 45
-	SquircleBtn.Parent = ScreenGui
+	local RoundBtn = Instance.new("TextButton")
+	RoundBtn.Name = "MobileVisionToggle"
+	RoundBtn.Size = UDim2.new(0, 52, 0, 52)
+	RoundBtn.Position = UDim2.new(0, 16, 0.5, -26)
+	RoundBtn.BackgroundColor3 = Color3.fromRGB(14, 15, 19)
+	RoundBtn.BorderSizePixel = 0
+	RoundBtn.Text = "VH"
+	RoundBtn.Font = Enum.Font.GothamBlack
+	RoundBtn.TextSize = 19
+	RoundBtn.TextColor3 = AccentColor
+	RoundBtn.AutoButtonColor = false
+	RoundBtn.ZIndex = 45
+	RoundBtn.Parent = ScreenGui
+	RegisterTheme(RoundBtn, "TextColor3", "Accent")
 
-	local SquircleCorner = Instance.new("UICorner")
-	SquircleCorner.CornerRadius = UDim.new(0, 15)
-	SquircleCorner.Parent = SquircleBtn
+	local RoundCorner = Instance.new("UICorner")
+	RoundCorner.CornerRadius = UDim.new(1, 0)
+	RoundCorner.Parent = RoundBtn
 
-	local SquircleStroke = Instance.new("UIStroke")
-	SquircleStroke.Color = Color3.fromRGB(36, 40, 50)
-	SquircleStroke.Thickness = 1.5
-	SquircleStroke.Parent = SquircleBtn
+	local RoundStroke = Instance.new("UIStroke")
+	RoundStroke.Color = Color3.fromRGB(36, 40, 50)
+	RoundStroke.Thickness = 1.5
+	RoundStroke.Parent = RoundBtn
 
 	local btnDragging, btnMoved, btnInput = false, false, nil
 	local btnDragStart, btnOrigin = Vector2.zero, UDim2.new()
 
-	SquircleBtn.InputBegan:Connect(function(input)
+	RoundBtn.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			btnDragging, btnMoved, btnInput = true, false, input
 			btnDragStart = Vector2.new(input.Position.X, input.Position.Y)
-			btnOrigin = SquircleBtn.Position
+			btnOrigin = RoundBtn.Position
 		end
 	end)
 
@@ -311,7 +312,7 @@ if IsMobile then
 			local delta = Vector2.new(input.Position.X, input.Position.Y) - btnDragStart
 			if delta.Magnitude > 6 then btnMoved = true end
 			if btnMoved then
-				SquircleBtn.Position = UDim2.new(btnOrigin.X.Scale, btnOrigin.X.Offset + delta.X, btnOrigin.Y.Scale, btnOrigin.Y.Offset + delta.Y)
+				RoundBtn.Position = UDim2.new(btnOrigin.X.Scale, btnOrigin.X.Offset + delta.X, btnOrigin.Y.Scale, btnOrigin.Y.Offset + delta.Y)
 			end
 		end
 	end)
@@ -321,7 +322,7 @@ if IsMobile then
 			btnDragging = false
 			if not btnMoved then
 				MainFrame.Visible = not MainFrame.Visible
-				SquircleStroke.Color = MainFrame.Visible and AccentColor or Color3.fromRGB(36, 40, 50)
+				RoundStroke.Color = MainFrame.Visible and AccentColor or Color3.fromRGB(36, 40, 50)
 			end
 			btnInput = nil
 		end
