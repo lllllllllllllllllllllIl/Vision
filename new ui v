@@ -39,10 +39,14 @@ local State = {
 	ShowCustomCursor = false,
 	Notifications = true,
 	MenuKeybind = Enum.KeyCode.RightControl,
+	UiScale = 1.0,
+	ToggleBtnSize = 52,
 }
 
 local ThemeElements = {}
 local ControlUpdaters = {}
+local ApplyScaleCallback = nil
+local ApplyToggleSizeCallback = nil
 
 local function RegisterTheme(obj, prop, themeKey)
 	table.insert(ThemeElements, { Object = obj, Property = prop, Key = themeKey })
@@ -83,6 +87,8 @@ local function SnapshotState()
 		JumpPowerAmount = State.JumpPowerAmount,
 		ShowCustomCursor = State.ShowCustomCursor,
 		Notifications = State.Notifications,
+		UiScale = State.UiScale,
+		ToggleBtnSize = State.ToggleBtnSize,
 		Theme = CurrentThemeName,
 	}
 end
@@ -100,6 +106,14 @@ local function ApplyConfigData(data)
 		UserInputService.MouseIconEnabled = not State.ShowCustomCursor
 	end
 	if data.Notifications ~= nil then State.Notifications = data.Notifications end
+	if data.UiScale ~= nil then
+		State.UiScale = data.UiScale
+		if ApplyScaleCallback then ApplyScaleCallback(State.UiScale) end
+	end
+	if data.ToggleBtnSize ~= nil then
+		State.ToggleBtnSize = data.ToggleBtnSize
+		if ApplyToggleSizeCallback then ApplyToggleSizeCallback(State.ToggleBtnSize) end
+	end
 	for _, updateFn in pairs(ControlUpdaters) do
 		updateFn()
 	end
@@ -206,22 +220,26 @@ ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 pcall(function() ScreenGui.Parent = CoreGui end)
 if not ScreenGui.Parent then ScreenGui.Parent = player:WaitForChild("PlayerGui") end
 
-local WinWidth = IsMobile and 510 or 660
-local WinHeight = IsMobile and 310 or 410
+local BaseWinWidth = IsMobile and 510 or 660
+local BaseWinHeight = IsMobile and 310 or 410
 local SidebarWidth = IsMobile and 145 or 185
 
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
-MainFrame.Size = UDim2.new(0, WinWidth, 0, WinHeight)
-MainFrame.Position = UDim2.new(0.5, -WinWidth / 2, 0.5, -WinHeight / 2)
+MainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+MainFrame.Size = UDim2.new(0, BaseWinWidth, 0, BaseWinHeight)
+MainFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
 MainFrame.BackgroundColor3 = Color3.fromRGB(10, 11, 13)
 MainFrame.BorderSizePixel = 0
 MainFrame.Parent = ScreenGui
 
-local SizeConstraint = Instance.new("UISizeConstraint")
-SizeConstraint.MaxSize = Vector2.new(740, 460)
-SizeConstraint.MinSize = Vector2.new(440, 270)
-SizeConstraint.Parent = MainFrame
+local MainUIScale = Instance.new("UIScale")
+MainUIScale.Scale = State.UiScale
+MainUIScale.Parent = MainFrame
+
+ApplyScaleCallback = function(scaleVal)
+	MainUIScale.Scale = scaleVal
+end
 
 local MainCorner = Instance.new("UICorner")
 MainCorner.CornerRadius = UDim.new(0, 12)
@@ -271,16 +289,18 @@ local function Notify(msg)
 	end)
 end
 
+local RoundBtn = nil
 if IsMobile then
-	local RoundBtn = Instance.new("TextButton")
+	RoundBtn = Instance.new("TextButton")
 	RoundBtn.Name = "MobileVisionToggle"
-	RoundBtn.Size = UDim2.new(0, 52, 0, 52)
-	RoundBtn.Position = UDim2.new(0, 16, 0.5, -26)
+	RoundBtn.AnchorPoint = Vector2.new(0.5, 0.5)
+	RoundBtn.Size = UDim2.new(0, State.ToggleBtnSize, 0, State.ToggleBtnSize)
+	RoundBtn.Position = UDim2.new(0, 42, 0.5, 0)
 	RoundBtn.BackgroundColor3 = Color3.fromRGB(14, 15, 19)
 	RoundBtn.BorderSizePixel = 0
 	RoundBtn.Text = "VH"
 	RoundBtn.Font = Enum.Font.GothamBlack
-	RoundBtn.TextSize = 19
+	RoundBtn.TextSize = math.floor(State.ToggleBtnSize * 0.36)
 	RoundBtn.TextColor3 = AccentColor
 	RoundBtn.AutoButtonColor = false
 	RoundBtn.ZIndex = 45
@@ -296,6 +316,13 @@ if IsMobile then
 	RoundStroke.Thickness = 1.5
 	RoundStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	RoundStroke.Parent = RoundBtn
+
+	ApplyToggleSizeCallback = function(newSize)
+		if RoundBtn and RoundBtn.Parent then
+			RoundBtn.Size = UDim2.new(0, newSize, 0, newSize)
+			RoundBtn.TextSize = math.max(12, math.floor(newSize * 0.36))
+		end
+	end
 
 	local btnDragging, btnMoved, btnInput = false, false, nil
 	local btnDragStart, btnOrigin = Vector2.zero, UDim2.new()
@@ -681,7 +708,7 @@ local function AddPillToggle(parent, text, stateKey, onChange)
 	UpdateVisual()
 end
 
-local function AddSlider(parent, text, stateKey, minVal, maxVal, decimals)
+local function AddSlider(parent, text, stateKey, minVal, maxVal, decimals, onChange)
 	local Container = Instance.new("Frame")
 	Container.Size = UDim2.new(1, 0, 0, 42)
 	Container.BackgroundTransparency = 1
@@ -770,6 +797,7 @@ local function AddSlider(parent, text, stateKey, minVal, maxVal, decimals)
 		local rounded = math.floor(raw * mult + 0.5) / mult
 		State[stateKey] = rounded
 		RefreshVisual()
+		if onChange then onChange(rounded) end
 	end
 
 	Hitbox.InputBegan:Connect(function(input)
@@ -957,6 +985,14 @@ AddPillToggle(MenuCard, "Custom Cursor", "ShowCustomCursor", function(val)
 end)
 AddPillToggle(MenuCard, "Notifications", "Notifications")
 
+AddSlider(MenuCard, "UI Scale", "UiScale", 0.7, 1.4, 2, function(val)
+	if ApplyScaleCallback then ApplyScaleCallback(val) end
+end)
+
+AddSlider(MenuCard, "Toggle Button Size", "ToggleBtnSize", 36, 80, 0, function(val)
+	if ApplyToggleSizeCallback then ApplyToggleSizeCallback(val) end
+end)
+
 AddDropdown(MenuCard, "Theme Preset", { "Purple", "Electric Blue", "Crimson", "Emerald" }, "Purple", function(themeName)
 	if not themeName or not Themes[themeName] then return end
 	local t = Themes[themeName]
@@ -1113,4 +1149,3 @@ local function setupCharacter(char)
 end
 
 if player.Character then setupCharacter(player.Character) end
-player.CharacterAdded:Connect(setupCharacter)
