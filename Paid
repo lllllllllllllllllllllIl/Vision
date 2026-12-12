@@ -61,7 +61,7 @@ task.delay(5, function()
     local GameId = game.GameId
 
     local GameScripts = {
-        [5661134200] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/4/refs/heads/main/paid",
+        [10626173027] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/4/refs/heads/main/paid",
         [3150475059] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/67/refs/heads/main/paid%20gui",
         [6505338302] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/12/refs/heads/main/Paid",
         [184199275]  = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/8/refs/heads/main/paid",
