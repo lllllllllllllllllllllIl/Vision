@@ -1,0 +1,1323 @@
+--// VISION HUB — PART 1 OF 2: STEALTH SETUP, SCRIPTS, THEME, SPLASH & SIDEBAR
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
+
+local LocalPlayer = Players.LocalPlayer
+
+--// STEALTH & DIAGNOSTIC FLAGS
+local STEALTH = {
+	DebugLogs = false,   -- Keep false to avoid LogService / console string detection
+	EnableAudio = false, -- Keep false to avoid SoundService / asset detection
+}
+
+local function log(...)
+	if STEALTH.DebugLogs then
+		print(...)
+	end
+end
+
+--// SAFELY RESOLVE GUI CONTAINER (gethui -> CoreGui -> PlayerGui)
+local function getGuiParent()
+	if typeof(gethui) == "function" then
+		local ok, hidden = pcall(gethui)
+		if ok and hidden then
+			return hidden
+		end
+	end
+
+	local ok, core = pcall(function()
+		return game:GetService("CoreGui")
+	end)
+	if ok and core then
+		local testOk = pcall(function()
+			local f = Instance.new("Folder")
+			f.Parent = core
+			f:Destroy()
+		end)
+		if testOk then
+			return core
+		end
+	end
+
+	return LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local GuiParent = getGuiParent()
+
+-- Clean up any previous Vision Hub instance via environment reference
+local env = (typeof(getgenv) == "function" and getgenv()) or _G
+if env.__VH_ACTIVE_GUI and env.__VH_ACTIVE_GUI.Parent then
+	env.__VH_ACTIVE_GUI:Destroy()
+end
+
+--// ORIGINAL GAME SCRIPTS TABLE (PRESERVED)
+local GameId = game.GameId
+
+local GameScripts = {
+	[10626173027] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/4/refs/heads/main/paid",
+	[3150475059] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/67/refs/heads/main/paid%20gui",
+	[6505338302] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/12/refs/heads/main/Paid",
+	[184199275]  = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/8/refs/heads/main/paid",
+	[6260656796] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/1/refs/heads/main/paid",
+	[4931927012] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/2/refs/heads/main/paid",
+	[9032167172] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/3/refs/heads/main/paid",
+	[7019951094] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/4/refs/heads/main/paid",
+	[7884563721] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/5/refs/heads/main/paid",
+	[5379950946] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/6/refs/heads/main/paid",
+	[5462326700] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/14/refs/heads/main/gui",
+	[9908641400] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/9/refs/heads/main/paid",
+	[9201754887] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/10/refs/heads/main/free%20and%20paid",
+	[4810910714] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/11/refs/heads/main/freeandpaid",
+	[10034841611] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/13/refs/heads/main/freenpaid", -- Hoop Nation 2
+	[5370286620] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/15/refs/heads/main/gui",
+	[7080485734] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/16/refs/heads/main/gui",
+	[2931782391] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/hp-life/refs/heads/main/gui",
+	[7529591378] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/17/refs/heads/main/paid", -- Practical Basketball
+	[9737233862] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/18/refs/heads/main/gui", -- Elite Hoops
+	[2459091562] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/19/refs/heads/main/gui", -- RH2
+	[10476380360] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/20/refs/heads/main/gui", -- SEQUENCE BASKETBALL
+	[9925603818] = "https://raw.githubusercontent.com/lllllllllllllllllllllIl/21/refs/heads/main/gui", -- MIDNIGHT HOOPS
+}
+
+--// DESIGN SYSTEM PALETTE & TOKENS
+local Theme = {
+	BgDeep        = Color3.fromRGB(7, 10, 16),
+	SidebarBg     = Color3.fromRGB(11, 16, 26),
+	MainBg        = Color3.fromRGB(10, 15, 24),
+	CardBg        = Color3.fromRGB(16, 23, 37),
+	CardElevated  = Color3.fromRGB(22, 31, 49),
+	InputBg       = Color3.fromRGB(13, 19, 31),
+	BorderSubtle  = Color3.fromRGB(32, 46, 72),
+	BorderGlow    = Color3.fromRGB(0, 170, 255),
+	TextPrimary   = Color3.fromRGB(244, 247, 252),
+	TextSecondary = Color3.fromRGB(148, 163, 184),
+	TextMuted     = Color3.fromRGB(94, 111, 138),
+	AccentBlue    = Color3.fromRGB(0, 170, 255),
+	AccentCyan    = Color3.fromRGB(56, 214, 255),
+	SuccessGreen  = Color3.fromRGB(34, 197, 94),
+	WarningAmber  = Color3.fromRGB(245, 158, 11),
+}
+
+local function tween(obj, info, props)
+	local t = TweenService:Create(obj, info, props)
+	t:Play()
+	return t
+end
+
+local function addCorner(parent, radius)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, radius or 12)
+	c.Parent = parent
+	return c
+end
+
+local function addStroke(parent, color, thickness, transparency)
+	local s = Instance.new("UIStroke")
+	s.Color = color or Theme.BorderSubtle
+	s.Thickness = thickness or 1
+	s.Transparency = transparency or 0.25
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	s.Parent = parent
+	return s
+end
+
+local function addPadding(parent, top, right, bottom, left)
+	local p = Instance.new("UIPadding")
+	p.PaddingTop = UDim.new(0, top or 12)
+	p.PaddingRight = UDim.new(0, right or 12)
+	p.PaddingBottom = UDim.new(0, bottom or 12)
+	p.PaddingLeft = UDim.new(0, left or 12)
+	p.Parent = parent
+	return p
+end
+
+--// ROOT SCREENGUI (RANDOMIZED NAME)
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = HttpService:GenerateGUID(false)
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.Parent = GuiParent
+env.__VH_ACTIVE_GUI = ScreenGui
+
+--// AUDIO SETUP (OFF BY DEFAULT, PARENTED INSIDE SCREENGUI RATHER THAN SOUNDSERVICE)
+local Sound = Instance.new("Sound")
+Sound.Name = HttpService:GenerateGUID(false)
+Sound.SoundId = "rbxassetid://6530245385"
+Sound.Volume = 1
+Sound.Looped = true
+Sound.Parent = ScreenGui
+if STEALTH.EnableAudio then
+	Sound:Play()
+end
+
+--// 1. SPLASH / PROGRESS LOADER OVERLAY
+local SplashOverlay = Instance.new("Frame")
+SplashOverlay.Name = HttpService:GenerateGUID(false)
+SplashOverlay.Size = UDim2.fromScale(1, 1)
+SplashOverlay.BackgroundColor3 = Theme.BgDeep
+SplashOverlay.BackgroundTransparency = 0.08
+SplashOverlay.BorderSizePixel = 0
+SplashOverlay.ZIndex = 50
+SplashOverlay.Parent = ScreenGui
+
+local AmbientGlow = Instance.new("Frame")
+AmbientGlow.Size = UDim2.fromOffset(420, 420)
+AmbientGlow.Position = UDim2.fromScale(0.5, 0.45)
+AmbientGlow.AnchorPoint = Vector2.new(0.5, 0.5)
+AmbientGlow.BackgroundColor3 = Theme.AccentBlue
+AmbientGlow.BackgroundTransparency = 0.92
+AmbientGlow.BorderSizePixel = 0
+AmbientGlow.ZIndex = 50
+AmbientGlow.Parent = SplashOverlay
+addCorner(AmbientGlow, 210)
+
+local SplashCard = Instance.new("Frame")
+SplashCard.Size = UDim2.fromOffset(440, 270)
+SplashCard.Position = UDim2.fromScale(0.5, 0.5)
+SplashCard.AnchorPoint = Vector2.new(0.5, 0.5)
+SplashCard.BackgroundColor3 = Theme.CardBg
+SplashCard.BackgroundTransparency = 0.08
+SplashCard.BorderSizePixel = 0
+SplashCard.ZIndex = 51
+SplashCard.Parent = SplashOverlay
+addCorner(SplashCard, 18)
+addStroke(SplashCard, Theme.AccentBlue, 1.2, 0.45)
+
+local SplashGrad = Instance.new("UIGradient")
+SplashGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(24, 36, 58)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(12, 17, 28)),
+})
+SplashGrad.Rotation = 135
+SplashGrad.Parent = SplashCard
+
+local LogoBadge = Instance.new("Frame")
+LogoBadge.Size = UDim2.fromOffset(72, 72)
+LogoBadge.Position = UDim2.new(0.5, 0, 0, 32)
+LogoBadge.AnchorPoint = Vector2.new(0.5, 0)
+LogoBadge.BackgroundColor3 = Theme.CardElevated
+LogoBadge.BorderSizePixel = 0
+LogoBadge.ZIndex = 52
+LogoBadge.Parent = SplashCard
+addCorner(LogoBadge, 16)
+addStroke(LogoBadge, Theme.AccentBlue, 1.5, 0.25)
+
+local LogoGlyph = Instance.new("TextLabel")
+LogoGlyph.Size = UDim2.fromScale(1, 1)
+LogoGlyph.BackgroundTransparency = 1
+LogoGlyph.Font = Enum.Font.GothamBold
+LogoGlyph.Text = "◈"
+LogoGlyph.TextColor3 = Theme.AccentCyan
+LogoGlyph.TextSize = 30
+LogoGlyph.ZIndex = 53
+LogoGlyph.Parent = LogoBadge
+
+local SplashTitle = Instance.new("TextLabel")
+SplashTitle.Size = UDim2.new(1, -32, 0, 28)
+SplashTitle.Position = UDim2.new(0.5, 0, 0, 114)
+SplashTitle.AnchorPoint = Vector2.new(0.5, 0)
+SplashTitle.BackgroundTransparency = 1
+SplashTitle.Font = Enum.Font.GothamBold
+SplashTitle.Text = "VISION HUB"
+SplashTitle.TextColor3 = Theme.TextPrimary
+SplashTitle.TextSize = 20
+SplashTitle.ZIndex = 52
+SplashTitle.Parent = SplashCard
+
+local SplashSub = Instance.new("TextLabel")
+SplashSub.Size = UDim2.new(1, -32, 0, 20)
+SplashSub.Position = UDim2.new(0.5, 0, 0, 142)
+SplashSub.AnchorPoint = Vector2.new(0.5, 0)
+SplashSub.BackgroundTransparency = 1
+SplashSub.Font = Enum.Font.Gotham
+SplashSub.Text = "Initializing universal loader & environment..."
+SplashSub.TextColor3 = Theme.TextSecondary
+SplashSub.TextSize = 13
+SplashSub.ZIndex = 52
+SplashSub.Parent = SplashCard
+
+-- Progress Bar Track (Smooth Blue Fill)
+local BarFrame = Instance.new("Frame")
+BarFrame.Size = UDim2.new(1, -64, 0, 12)
+BarFrame.Position = UDim2.new(0.5, 0, 0, 184)
+BarFrame.AnchorPoint = Vector2.new(0.5, 0)
+BarFrame.BackgroundColor3 = Theme.InputBg
+BarFrame.BorderSizePixel = 0
+BarFrame.ClipsDescendants = true
+BarFrame.ZIndex = 52
+BarFrame.Parent = SplashCard
+addCorner(BarFrame, 6)
+addStroke(BarFrame, Theme.BorderSubtle, 1, 0.2)
+
+local BarFill = Instance.new("Frame")
+BarFill.Size = UDim2.new(0, 0, 1, 0)
+BarFill.BackgroundColor3 = Theme.AccentBlue
+BarFill.BorderSizePixel = 0
+BarFill.ZIndex = 53
+BarFill.Parent = BarFrame
+addCorner(BarFill, 6)
+
+local FillGrad = Instance.new("UIGradient")
+FillGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Theme.AccentBlue),
+	ColorSequenceKeypoint.new(1, Theme.AccentCyan),
+})
+FillGrad.Parent = BarFill
+
+local ProgressPercent = Instance.new("TextLabel")
+ProgressPercent.Size = UDim2.new(1, -64, 0, 20)
+ProgressPercent.Position = UDim2.new(0.5, 0, 0, 206)
+ProgressPercent.AnchorPoint = Vector2.new(0.5, 0)
+ProgressPercent.BackgroundTransparency = 1
+ProgressPercent.Font = Enum.Font.GothamMedium
+ProgressPercent.Text = "0%"
+ProgressPercent.TextColor3 = Theme.AccentCyan
+ProgressPercent.TextSize = 12
+ProgressPercent.ZIndex = 52
+ProgressPercent.Parent = SplashCard
+
+local LoadDuration = 5
+local TweenInfoFill = TweenInfo.new(LoadDuration, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
+tween(BarFill, TweenInfoFill, { Size = UDim2.new(1, 0, 1, 0) })
+
+local startClock = os.clock()
+local pctConn
+pctConn = RunService.RenderStepped:Connect(function()
+	local elapsed = os.clock() - startClock
+	local alpha = math.clamp(elapsed / LoadDuration, 0, 1)
+	local eased = 1 - math.cos((alpha * math.pi) / 2)
+	ProgressPercent.Text = string.format("%d%%", math.floor(eased * 100 + 0.5))
+	if alpha >= 1 then
+		pctConn:Disconnect()
+	end
+end)
+
+--// 2. MAIN DESKTOP-STYLE APPLICATION WINDOW
+local MainWindow = Instance.new("Frame")
+MainWindow.Name = HttpService:GenerateGUID(false)
+MainWindow.Size = UDim2.fromOffset(920, 560)
+MainWindow.Position = UDim2.fromScale(0.5, 0.5)
+MainWindow.AnchorPoint = Vector2.new(0.5, 0.5)
+MainWindow.BackgroundColor3 = Theme.MainBg
+MainWindow.BackgroundTransparency = 0.04
+MainWindow.BorderSizePixel = 0
+MainWindow.Visible = false
+MainWindow.ZIndex = 10
+MainWindow.Parent = ScreenGui
+addCorner(MainWindow, 16)
+addStroke(MainWindow, Theme.BorderSubtle, 1.2, 0.15)
+
+local TopAccentLine = Instance.new("Frame")
+TopAccentLine.Size = UDim2.new(1, -32, 0, 2)
+TopAccentLine.Position = UDim2.new(0.5, 0, 0, 0)
+TopAccentLine.AnchorPoint = Vector2.new(0.5, 0)
+TopAccentLine.BackgroundColor3 = Theme.AccentBlue
+TopAccentLine.BorderSizePixel = 0
+TopAccentLine.ZIndex = 15
+TopAccentLine.Parent = MainWindow
+
+local TopAccentGrad = Instance.new("UIGradient")
+TopAccentGrad.Transparency = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 1),
+	NumberSequenceKeypoint.new(0.25, 0.2),
+	NumberSequenceKeypoint.new(0.5, 0),
+	NumberSequenceKeypoint.new(0.75, 0.2),
+	NumberSequenceKeypoint.new(1, 1),
+})
+TopAccentGrad.Parent = TopAccentLine
+
+--// SIDEBAR (LEFT NAVIGATION)
+local Sidebar = Instance.new("Frame")
+Sidebar.Size = UDim2.new(0, 224, 1, 0)
+Sidebar.BackgroundColor3 = Theme.SidebarBg
+Sidebar.BorderSizePixel = 0
+Sidebar.ZIndex = 12
+Sidebar.Parent = MainWindow
+addCorner(Sidebar, 16)
+addStroke(Sidebar, Theme.BorderSubtle, 1, 0.4)
+
+local BrandBox = Instance.new("Frame")
+BrandBox.Size = UDim2.new(1, 0, 0, 68)
+BrandBox.BackgroundTransparency = 1
+BrandBox.ZIndex = 13
+BrandBox.Parent = Sidebar
+addPadding(BrandBox, 14, 16, 10, 16)
+
+local BrandIcon = Instance.new("Frame")
+BrandIcon.Size = UDim2.fromOffset(36, 36)
+BrandIcon.Position = UDim2.new(0, 0, 0.5, 0)
+BrandIcon.AnchorPoint = Vector2.new(0, 0.5)
+BrandIcon.BackgroundColor3 = Theme.CardElevated
+BrandIcon.ZIndex = 14
+BrandIcon.Parent = BrandBox
+addCorner(BrandIcon, 10)
+addStroke(BrandIcon, Theme.AccentBlue, 1.2, 0.35)
+
+local BrandGlyph = Instance.new("TextLabel")
+BrandGlyph.Size = UDim2.fromScale(1, 1)
+BrandGlyph.BackgroundTransparency = 1
+BrandGlyph.Font = Enum.Font.GothamBold
+BrandGlyph.Text = "◈"
+BrandGlyph.TextColor3 = Theme.AccentCyan
+BrandGlyph.TextSize = 16
+BrandGlyph.ZIndex = 15
+BrandGlyph.Parent = BrandIcon
+
+local BrandName = Instance.new("TextLabel")
+BrandName.Size = UDim2.new(1, -48, 0, 20)
+BrandName.Position = UDim2.new(0, 46, 0, 8)
+BrandName.BackgroundTransparency = 1
+BrandName.Font = Enum.Font.GothamBold
+BrandName.Text = "Vision Hub"
+BrandName.TextColor3 = Theme.TextPrimary
+BrandName.TextSize = 15
+BrandName.TextXAlignment = Enum.TextXAlignment.Left
+BrandName.ZIndex = 14
+BrandName.Parent = BrandBox
+
+local BrandTier = Instance.new("TextLabel")
+BrandTier.Size = UDim2.new(1, -48, 0, 16)
+BrandTier.Position = UDim2.new(0, 46, 0, 27)
+BrandTier.BackgroundTransparency = 1
+BrandTier.Font = Enum.Font.GothamMedium
+BrandTier.Text = "PRO SUITE  •  v2.6"
+BrandTier.TextColor3 = Theme.AccentCyan
+BrandTier.TextSize = 11
+BrandTier.TextXAlignment = Enum.TextXAlignment.Left
+BrandTier.ZIndex = 14
+BrandTier.Parent = BrandBox
+
+local NavContainer = Instance.new("ScrollingFrame")
+NavContainer.Size = UDim2.new(1, 0, 1, -148)
+NavContainer.Position = UDim2.new(0, 0, 0, 74)
+NavContainer.BackgroundTransparency = 1
+NavContainer.BorderSizePixel = 0
+NavContainer.ScrollBarThickness = 2
+NavContainer.ScrollBarImageColor3 = Theme.AccentBlue
+NavContainer.CanvasSize = UDim2.new(0, 0, 0, 0)
+NavContainer.AutomaticCanvasSize = Enum.AutomaticSize.Y
+NavContainer.ZIndex = 13
+NavContainer.Parent = Sidebar
+addPadding(NavContainer, 4, 12, 8, 12)
+
+local NavLayout = Instance.new("UIListLayout")
+NavLayout.Padding = UDim.new(0, 6)
+NavLayout.SortOrder = Enum.SortOrder.LayoutOrder
+NavLayout.Parent = NavContainer
+
+-- Sidebar Profile Footer
+local ProfileBox = Instance.new("Frame")
+ProfileBox.Size = UDim2.new(1, -24, 0, 58)
+ProfileBox.Position = UDim2.new(0.5, 0, 1, -14)
+ProfileBox.AnchorPoint = Vector2.new(0.5, 1)
+ProfileBox.BackgroundColor3 = Theme.CardBg
+ProfileBox.BorderSizePixel = 0
+ProfileBox.ZIndex = 14
+ProfileBox.Parent = Sidebar
+addCorner(ProfileBox, 12)
+addStroke(ProfileBox, Theme.BorderSubtle, 1, 0.35)
+addPadding(ProfileBox, 8, 10, 8, 10)
+
+local AvatarFrame = Instance.new("Frame")
+AvatarFrame.Size = UDim2.fromOffset(36, 36)
+AvatarFrame.Position = UDim2.new(0, 0, 0.5, 0)
+AvatarFrame.AnchorPoint = Vector2.new(0, 0.5)
+AvatarFrame.BackgroundColor3 = Theme.CardElevated
+AvatarFrame.ZIndex = 15
+AvatarFrame.Parent = ProfileBox
+addCorner(AvatarFrame, 18)
+addStroke(AvatarFrame, Theme.SuccessGreen, 1.4, 0.2)
+
+local AvatarImg = Instance.new("ImageLabel")
+AvatarImg.Size = UDim2.fromScale(1, 1)
+AvatarImg.BackgroundTransparency = 1
+AvatarImg.Image = Players:GetUserThumbnailAsync(
+	LocalPlayer and LocalPlayer.UserId or 1,
+	Enum.ThumbnailType.HeadShot,
+	Enum.ThumbnailSize.Size100x100
+)
+AvatarImg.ZIndex = 16
+AvatarImg.Parent = AvatarFrame
+addCorner(AvatarImg, 18)
+
+local ProfileName = Instance.new("TextLabel")
+ProfileName.Size = UDim2.new(1, -46, 0, 18)
+ProfileName.Position = UDim2.new(0, 44, 0, 2)
+ProfileName.BackgroundTransparency = 1
+ProfileName.Font = Enum.Font.GothamBold
+ProfileName.Text = LocalPlayer and LocalPlayer.DisplayName or "Operator"
+ProfileName.TextColor3 = Theme.TextPrimary
+ProfileName.TextSize = 12
+ProfileName.TextTruncate = Enum.TextTruncate.AtEnd
+ProfileName.TextXAlignment = Enum.TextXAlignment.Left
+ProfileName.ZIndex = 15
+ProfileName.Parent = ProfileBox
+
+local ProfileStatus = Instance.new("TextLabel")
+ProfileStatus.Size = UDim2.new(1, -46, 0, 16)
+ProfileStatus.Position = UDim2.new(0, 44, 0, 20)
+ProfileStatus.BackgroundTransparency = 1
+ProfileStatus.Font = Enum.Font.Gotham
+ProfileStatus.Text = "Connected  •  GameId " .. tostring(GameId)
+ProfileStatus.TextColor3 = Theme.TextSecondary
+ProfileStatus.TextSize = 10
+ProfileStatus.TextTruncate = Enum.TextTruncate.AtEnd
+ProfileStatus.TextXAlignment = Enum.TextXAlignment.Left
+ProfileStatus.ZIndex = 15
+ProfileStatus.Parent = ProfileBox
+--// VISION HUB — PART 2 OF 2: CONTENT AREA, CONTROLS, PAGES & LOADER
+
+local ContentArea = Instance.new("Frame")
+ContentArea.Size = UDim2.new(1, -224, 1, 0)
+ContentArea.Position = UDim2.new(0, 224, 0, 0)
+ContentArea.BackgroundTransparency = 1
+ContentArea.ZIndex = 12
+ContentArea.Parent = MainWindow
+
+local TopBar = Instance.new("Frame")
+TopBar.Size = UDim2.new(1, 0, 0, 64)
+TopBar.BackgroundColor3 = Theme.SidebarBg
+TopBar.BackgroundTransparency = 0.35
+TopBar.BorderSizePixel = 0
+TopBar.ZIndex = 14
+TopBar.Parent = ContentArea
+addStroke(TopBar, Theme.BorderSubtle, 1, 0.5)
+addPadding(TopBar, 12, 20, 12, 20)
+
+local HeaderIconBadge = Instance.new("Frame")
+HeaderIconBadge.Size = UDim2.fromOffset(34, 34)
+HeaderIconBadge.Position = UDim2.new(0, 0, 0.5, 0)
+HeaderIconBadge.AnchorPoint = Vector2.new(0, 0.5)
+HeaderIconBadge.BackgroundColor3 = Theme.CardElevated
+HeaderIconBadge.ZIndex = 15
+HeaderIconBadge.Parent = TopBar
+addCorner(HeaderIconBadge, 9)
+addStroke(HeaderIconBadge, Theme.AccentBlue, 1, 0.35)
+
+local HeaderGlyph = Instance.new("TextLabel")
+HeaderGlyph.Size = UDim2.fromScale(1, 1)
+HeaderGlyph.BackgroundTransparency = 1
+HeaderGlyph.Font = Enum.Font.GothamBold
+HeaderGlyph.Text = "◈"
+HeaderGlyph.TextColor3 = Theme.AccentCyan
+HeaderGlyph.TextSize = 16
+HeaderGlyph.ZIndex = 16
+HeaderGlyph.Parent = HeaderIconBadge
+
+local PageTitle = Instance.new("TextLabel")
+PageTitle.Size = UDim2.new(0, 210, 1, 0)
+PageTitle.Position = UDim2.new(0, 44, 0, 0)
+PageTitle.BackgroundTransparency = 1
+PageTitle.Font = Enum.Font.GothamBold
+PageTitle.Text = "Overview"
+PageTitle.TextColor3 = Theme.TextPrimary
+PageTitle.TextSize = 17
+PageTitle.TextXAlignment = Enum.TextXAlignment.Left
+PageTitle.ZIndex = 15
+PageTitle.Parent = TopBar
+
+local SearchBoxFrame = Instance.new("Frame")
+SearchBoxFrame.Size = UDim2.new(0, 230, 0, 36)
+SearchBoxFrame.Position = UDim2.new(1, -138, 0.5, 0)
+SearchBoxFrame.AnchorPoint = Vector2.new(0, 0.5)
+SearchBoxFrame.BackgroundColor3 = Theme.InputBg
+SearchBoxFrame.ZIndex = 15
+SearchBoxFrame.Parent = TopBar
+addCorner(SearchBoxFrame, 10)
+local SearchStroke = addStroke(SearchBoxFrame, Theme.BorderSubtle, 1, 0.25)
+
+local SearchIcon = Instance.new("TextLabel")
+SearchIcon.Size = UDim2.fromOffset(28, 36)
+SearchIcon.BackgroundTransparency = 1
+SearchIcon.Font = Enum.Font.GothamBold
+SearchIcon.Text = "⌕"
+SearchIcon.TextColor3 = Theme.TextMuted
+SearchIcon.TextSize = 15
+SearchIcon.ZIndex = 16
+SearchIcon.Parent = SearchBoxFrame
+
+local SearchInput = Instance.new("TextBox")
+SearchInput.Size = UDim2.new(1, -34, 1, 0)
+SearchInput.Position = UDim2.new(0, 30, 0, 0)
+SearchInput.BackgroundTransparency = 1
+SearchInput.Font = Enum.Font.Gotham
+SearchInput.PlaceholderText = "Search modules or games..."
+SearchInput.PlaceholderColor3 = Theme.TextMuted
+SearchInput.Text = ""
+SearchInput.TextColor3 = Theme.TextPrimary
+SearchInput.TextSize = 12
+SearchInput.TextXAlignment = Enum.TextXAlignment.Left
+SearchInput.ClearTextOnFocus = false
+SearchInput.ZIndex = 16
+SearchInput.Parent = SearchBoxFrame
+
+SearchInput.Focused:Connect(function()
+	tween(SearchStroke, TweenInfo.new(0.18), { Color = Theme.AccentBlue, Transparency = 0.05 })
+end)
+SearchInput.FocusLost:Connect(function()
+	tween(SearchStroke, TweenInfo.new(0.18), { Color = Theme.BorderSubtle, Transparency = 0.25 })
+end)
+
+local SettingsBtn = Instance.new("TextButton")
+SettingsBtn.Size = UDim2.fromOffset(36, 36)
+SettingsBtn.Position = UDim2.new(1, -94, 0.5, 0)
+SettingsBtn.AnchorPoint = Vector2.new(0, 0.5)
+SettingsBtn.BackgroundColor3 = Theme.CardBg
+SettingsBtn.AutoButtonColor = false
+SettingsBtn.Font = Enum.Font.GothamBold
+SettingsBtn.Text = "⚙"
+SettingsBtn.TextColor3 = Theme.TextSecondary
+SettingsBtn.TextSize = 15
+SettingsBtn.ZIndex = 15
+SettingsBtn.Parent = TopBar
+addCorner(SettingsBtn, 10)
+addStroke(SettingsBtn, Theme.BorderSubtle, 1, 0.25)
+
+local MinimizeBtn = Instance.new("TextButton")
+MinimizeBtn.Size = UDim2.fromOffset(36, 36)
+MinimizeBtn.Position = UDim2.new(1, -50, 0.5, 0)
+MinimizeBtn.AnchorPoint = Vector2.new(0, 0.5)
+MinimizeBtn.BackgroundColor3 = Theme.CardBg
+MinimizeBtn.AutoButtonColor = false
+MinimizeBtn.Font = Enum.Font.GothamBold
+MinimizeBtn.Text = "—"
+MinimizeBtn.TextColor3 = Theme.TextSecondary
+MinimizeBtn.TextSize = 13
+MinimizeBtn.ZIndex = 15
+MinimizeBtn.Parent = TopBar
+addCorner(MinimizeBtn, 10)
+addStroke(MinimizeBtn, Theme.BorderSubtle, 1, 0.25)
+
+local SubTabBar = Instance.new("Frame")
+SubTabBar.Size = UDim2.new(1, -40, 0, 42)
+SubTabBar.Position = UDim2.new(0, 20, 0, 76)
+SubTabBar.BackgroundColor3 = Theme.SidebarBg
+SubTabBar.ZIndex = 13
+SubTabBar.Parent = ContentArea
+addCorner(SubTabBar, 11)
+addStroke(SubTabBar, Theme.BorderSubtle, 1, 0.35)
+addPadding(SubTabBar, 4, 4, 4, 4)
+
+local SubTabLayout = Instance.new("UIListLayout")
+SubTabLayout.FillDirection = Enum.FillDirection.Horizontal
+SubTabLayout.Padding = UDim.new(0, 6)
+SubTabLayout.SortOrder = Enum.SortOrder.LayoutOrder
+SubTabLayout.Parent = SubTabBar
+
+local PageBody = Instance.new("Frame")
+PageBody.Size = UDim2.new(1, -40, 1, -132)
+PageBody.Position = UDim2.new(0, 20, 0, 124)
+PageBody.BackgroundTransparency = 1
+PageBody.ZIndex = 13
+PageBody.Parent = ContentArea
+
+--// REUSABLE UI COMPONENTS
+local function createCard(parent, layoutOrder, height)
+	local card = Instance.new("Frame")
+	card.Size = height and UDim2.new(1, 0, 0, height) or UDim2.new(1, 0, 0, 0)
+	card.AutomaticSize = height and Enum.AutomaticSize.None or Enum.AutomaticSize.Y
+	card.LayoutOrder = layoutOrder or 1
+	card.BackgroundColor3 = Theme.CardBg
+	card.BorderSizePixel = 0
+	card.ZIndex = 14
+	card.Parent = parent
+	addCorner(card, 14)
+	local stroke = addStroke(card, Theme.BorderSubtle, 1, 0.25)
+
+	local grad = Instance.new("UIGradient")
+	grad.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(22, 31, 49)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(14, 20, 32)),
+	})
+	grad.Rotation = 160
+	grad.Parent = card
+
+	card.MouseEnter:Connect(function()
+		tween(stroke, TweenInfo.new(0.16), { Color = Theme.AccentBlue, Transparency = 0.35 })
+	end)
+	card.MouseLeave:Connect(function()
+		tween(stroke, TweenInfo.new(0.16), { Color = Theme.BorderSubtle, Transparency = 0.25 })
+	end)
+
+	return card
+end
+
+local function createToggleRow(parent, titleText, descText, initialState, layoutOrder, onChanged)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, 0, 0, 50)
+	row.LayoutOrder = layoutOrder or 1
+	row.BackgroundColor3 = Theme.CardElevated
+	row.BackgroundTransparency = 0.45
+	row.BorderSizePixel = 0
+	row.ZIndex = 15
+	row.Parent = parent
+	addCorner(row, 10)
+	addStroke(row, Theme.BorderSubtle, 1, 0.45)
+	addPadding(row, 8, 12, 8, 14)
+
+	local title = Instance.new("TextLabel")
+	title.Size = UDim2.new(1, -72, 0, 18)
+	title.Position = UDim2.new(0, 0, 0, 0)
+	title.BackgroundTransparency = 1
+	title.Font = Enum.Font.GothamBold
+	title.Text = titleText
+	title.TextColor3 = Theme.TextPrimary
+	title.TextSize = 13
+	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.ZIndex = 16
+	title.Parent = row
+
+	local desc = Instance.new("TextLabel")
+	desc.Size = UDim2.new(1, -72, 0, 15)
+	desc.Position = UDim2.new(0, 0, 0, 18)
+	desc.BackgroundTransparency = 1
+	desc.Font = Enum.Font.Gotham
+	desc.Text = descText
+	desc.TextColor3 = Theme.TextSecondary
+	desc.TextSize = 11
+	desc.TextXAlignment = Enum.TextXAlignment.Left
+	desc.ZIndex = 16
+	desc.Parent = row
+
+	local state = initialState and true or false
+
+	local track = Instance.new("TextButton")
+	track.Size = UDim2.fromOffset(44, 24)
+	track.Position = UDim2.new(1, 0, 0.5, 0)
+	track.AnchorPoint = Vector2.new(1, 0.5)
+	track.BackgroundColor3 = state and Theme.AccentBlue or Theme.InputBg
+	track.AutoButtonColor = false
+	track.Text = ""
+	track.ZIndex = 16
+	track.Parent = row
+	addCorner(track, 12)
+	local trackStroke = addStroke(track, state and Theme.AccentCyan or Theme.BorderSubtle, 1, 0.25)
+
+	local knob = Instance.new("Frame")
+	knob.Size = UDim2.fromOffset(18, 18)
+	knob.Position = state and UDim2.new(1, -21, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
+	knob.AnchorPoint = Vector2.new(0, 0.5)
+	knob.BackgroundColor3 = Theme.TextPrimary
+	knob.BorderSizePixel = 0
+	knob.ZIndex = 17
+	knob.Parent = track
+	addCorner(knob, 9)
+
+	local function setVisual(val)
+		state = val
+		tween(track, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			BackgroundColor3 = state and Theme.AccentBlue or Theme.InputBg,
+		})
+		tween(trackStroke, TweenInfo.new(0.18), {
+			Color = state and Theme.AccentCyan or Theme.BorderSubtle,
+		})
+		tween(knob, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+			Position = state and UDim2.new(1, -21, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
+		})
+	end
+
+	track.MouseButton1Click:Connect(function()
+		setVisual(not state)
+		if onChanged then
+			onChanged(state)
+		end
+	end)
+
+	return row, setVisual
+end
+
+local function createDropdown(parent, labelText, options, defaultOption, layoutOrder, onSelect)
+	local container = Instance.new("Frame")
+	container.Size = UDim2.new(1, 0, 0, 46)
+	container.LayoutOrder = layoutOrder or 1
+	container.BackgroundColor3 = Theme.CardElevated
+	container.BackgroundTransparency = 0.45
+	container.ZIndex = 16
+	container.Parent = parent
+	addCorner(container, 10)
+	addStroke(container, Theme.BorderSubtle, 1, 0.45)
+	addPadding(container, 8, 12, 8, 14)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(0.52, 0, 1, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Font = Enum.Font.GothamBold
+	lbl.Text = labelText
+	lbl.TextColor3 = Theme.TextPrimary
+	lbl.TextSize = 13
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.ZIndex = 17
+	lbl.Parent = container
+
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(0.46, 0, 0, 30)
+	btn.Position = UDim2.new(1, 0, 0.5, 0)
+	btn.AnchorPoint = Vector2.new(1, 0.5)
+	btn.BackgroundColor3 = Theme.InputBg
+	btn.AutoButtonColor = false
+	btn.Font = Enum.Font.GothamMedium
+	btn.Text = (defaultOption or options[1]) .. "   ▾"
+	btn.TextColor3 = Theme.AccentCyan
+	btn.TextSize = 12
+	btn.ZIndex = 17
+	btn.Parent = container
+	addCorner(btn, 8)
+	addStroke(btn, Theme.BorderSubtle, 1, 0.25)
+
+	local menu = Instance.new("Frame")
+	menu.Size = UDim2.new(0.46, 0, 0, #options * 28 + 8)
+	menu.Position = UDim2.new(1, 0, 1, 6)
+	menu.AnchorPoint = Vector2.new(1, 0)
+	menu.BackgroundColor3 = Theme.CardElevated
+	menu.Visible = false
+	menu.ZIndex = 30
+	menu.Parent = container
+	addCorner(menu, 10)
+	addStroke(menu, Theme.AccentBlue, 1, 0.3)
+	addPadding(menu, 4, 4, 4, 4)
+
+	local mLayout = Instance.new("UIListLayout")
+	mLayout.Padding = UDim.new(0, 2)
+	mLayout.Parent = menu
+
+	local current = defaultOption or options[1]
+
+	for _, opt in ipairs(options) do
+		local item = Instance.new("TextButton")
+		item.Size = UDim2.new(1, 0, 0, 26)
+		item.BackgroundColor3 = Theme.CardBg
+		item.BackgroundTransparency = (opt == current) and 0.2 or 1
+		item.AutoButtonColor = false
+		item.Font = Enum.Font.GothamMedium
+		item.Text = opt
+		item.TextColor3 = (opt == current) and Theme.AccentCyan or Theme.TextPrimary
+		item.TextSize = 12
+		item.ZIndex = 31
+		item.Parent = menu
+		addCorner(item, 7)
+
+		item.MouseEnter:Connect(function()
+			tween(item, TweenInfo.new(0.12), { BackgroundTransparency = 0.15, TextColor3 = Theme.AccentCyan })
+		end)
+		item.MouseLeave:Connect(function()
+			tween(item, TweenInfo.new(0.12), {
+				BackgroundTransparency = (opt == current) and 0.2 or 1,
+				TextColor3 = (opt == current) and Theme.AccentCyan or Theme.TextPrimary,
+			})
+		end)
+		item.MouseButton1Click:Connect(function()
+			current = opt
+			btn.Text = current .. "   ▾"
+			menu.Visible = false
+			if onSelect then
+				onSelect(current)
+			end
+		end)
+	end
+
+	btn.MouseButton1Click:Connect(function()
+		menu.Visible = not menu.Visible
+	end)
+
+	return container
+end
+
+--// LOADER EXECUTION FUNCTION (SILENT CONSOLE BY DEFAULT)
+local statusBadgeLabel
+local function RunUniversalLoader(overrideId)
+	local targetId = overrideId or GameId
+	log("Vision Hub Loaded")
+
+	if statusBadgeLabel then
+		statusBadgeLabel.Text = "LOADED  •  ID " .. tostring(targetId)
+		statusBadgeLabel.TextColor3 = Theme.SuccessGreen
+	end
+
+	local function Load(url)
+		local success, err = pcall(function()
+			loadstring(game:HttpGet(url, true))()
+		end)
+
+		if not success then
+			log("[LOADER ERROR]:", err)
+			if statusBadgeLabel then
+				statusBadgeLabel.Text = "LOADER ERROR"
+				statusBadgeLabel.TextColor3 = Theme.WarningAmber
+			end
+		end
+	end
+
+	if GameScripts[targetId] then
+		Load(GameScripts[targetId])
+	else
+		log("No script mapped for UniverseId:", targetId)
+		if statusBadgeLabel then
+			statusBadgeLabel.Text = "UNMAPPED ID"
+			statusBadgeLabel.TextColor3 = Theme.TextSecondary
+		end
+	end
+end
+
+--// PAGES & NAVIGATION
+local Pages = {}
+local NavItems = {}
+local SubTabButtons = {}
+
+local function createPageFrame(name)
+	local sf = Instance.new("ScrollingFrame")
+	sf.Size = UDim2.fromScale(1, 1)
+	sf.BackgroundTransparency = 1
+	sf.BorderSizePixel = 0
+	sf.ScrollBarThickness = 3
+	sf.ScrollBarImageColor3 = Theme.AccentBlue
+	sf.CanvasSize = UDim2.new(0, 0, 0, 0)
+	sf.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	sf.Visible = false
+	sf.ZIndex = 13
+	sf.Parent = PageBody
+	addPadding(sf, 2, 2, 12, 2)
+
+	local layout = Instance.new("UIListLayout")
+	layout.Padding = UDim.new(0, 14)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Parent = sf
+
+	Pages[name] = sf
+	return sf
+end
+
+local OverviewPage = createPageFrame("Overview")
+local ScriptsPage  = createPageFrame("Game Hub")
+local AudioPage    = createPageFrame("Audio")
+local SettingsPage = createPageFrame("Settings")
+
+--// OVERVIEW PAGE
+do
+	local kpiRow = Instance.new("Frame")
+	kpiRow.Size = UDim2.new(1, 0, 0, 92)
+	kpiRow.LayoutOrder = 1
+	kpiRow.BackgroundTransparency = 1
+	kpiRow.ZIndex = 14
+	kpiRow.Parent = OverviewPage
+
+	local kpiGrid = Instance.new("UIListLayout")
+	kpiGrid.FillDirection = Enum.FillDirection.Horizontal
+	kpiGrid.Padding = UDim.new(0, 12)
+	kpiGrid.Parent = kpiRow
+
+	local mappedCount = 0
+	for _ in pairs(GameScripts) do
+		mappedCount += 1
+	end
+
+	local kpis = {
+		{ label = "MAPPED GAMES", val = tostring(mappedCount) .. " Scripts", accent = Theme.AccentBlue },
+		{ label = "CURRENT UNIVERSE", val = tostring(GameId), accent = Theme.AccentCyan },
+		{ label = "LOADER STATUS", val = GameScripts[GameId] and "READY" or "STANDBY", accent = Theme.SuccessGreen },
+	}
+
+	for i, k in ipairs(kpis) do
+		local c = Instance.new("Frame")
+		c.Size = UDim2.new(1 / 3, -8, 1, 0)
+		c.BackgroundColor3 = Theme.CardBg
+		c.ZIndex = 14
+		c.Parent = kpiRow
+		addCorner(c, 12)
+		addStroke(c, Theme.BorderSubtle, 1, 0.25)
+		addPadding(c, 12, 14, 12, 14)
+
+		local topBar = Instance.new("Frame")
+		topBar.Size = UDim2.new(0, 28, 0, 3)
+		topBar.BackgroundColor3 = k.accent
+		topBar.BorderSizePixel = 0
+		topBar.ZIndex = 15
+		topBar.Parent = c
+		addCorner(topBar, 2)
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.new(1, 0, 0, 16)
+		lbl.Position = UDim2.new(0, 0, 0, 10)
+		lbl.BackgroundTransparency = 1
+		lbl.Font = Enum.Font.GothamBold
+		lbl.Text = k.label
+		lbl.TextColor3 = Theme.TextMuted
+		lbl.TextSize = 10
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.ZIndex = 15
+		lbl.Parent = c
+
+		local val = Instance.new("TextLabel")
+		val.Size = UDim2.new(1, 0, 0, 26)
+		val.Position = UDim2.new(0, 0, 0, 30)
+		val.BackgroundTransparency = 1
+		val.Font = Enum.Font.GothamBold
+		val.Text = k.val
+		val.TextColor3 = k.accent
+		val.TextSize = 17
+		val.TextTruncate = Enum.TextTruncate.AtEnd
+		val.TextXAlignment = Enum.TextXAlignment.Left
+		val.ZIndex = 15
+		val.Parent = c
+		if i == 3 then
+			statusBadgeLabel = val
+		end
+	end
+
+	local launchCard = createCard(OverviewPage, 2)
+	addPadding(launchCard, 16, 18, 16, 18)
+	local lLayout = Instance.new("UIListLayout")
+	lLayout.Padding = UDim.new(0, 10)
+	lLayout.Parent = launchCard
+
+	local lTitle = Instance.new("TextLabel")
+	lTitle.Size = UDim2.new(1, 0, 0, 20)
+	lTitle.BackgroundTransparency = 1
+	lTitle.Font = Enum.Font.GothamBold
+	lTitle.Text = "Universal Script Execution"
+	lTitle.TextColor3 = Theme.TextPrimary
+	lTitle.TextSize = 15
+	lTitle.TextXAlignment = Enum.TextXAlignment.Left
+	lTitle.ZIndex = 15
+	lTitle.Parent = launchCard
+
+	local lDesc = Instance.new("TextLabel")
+	lDesc.Size = UDim2.new(1, 0, 0, 18)
+	lDesc.BackgroundTransparency = 1
+	lDesc.Font = Enum.Font.Gotham
+	lDesc.Text = "Execute the mapped script for the active UniverseId or re-run manually."
+	lDesc.TextColor3 = Theme.TextSecondary
+	lDesc.TextSize = 12
+	lDesc.TextXAlignment = Enum.TextXAlignment.Left
+	lDesc.ZIndex = 15
+	lDesc.Parent = launchCard
+
+	local executeBtn = Instance.new("TextButton")
+	executeBtn.Size = UDim2.new(0, 190, 0, 38)
+	executeBtn.BackgroundColor3 = Theme.AccentBlue
+	executeBtn.AutoButtonColor = false
+	executeBtn.Font = Enum.Font.GothamBold
+	executeBtn.Text = "▶  Execute Hub Script"
+	executeBtn.TextColor3 = Theme.TextPrimary
+	executeBtn.TextSize = 13
+	executeBtn.ZIndex = 15
+	executeBtn.Parent = launchCard
+	addCorner(executeBtn, 10)
+
+	executeBtn.MouseEnter:Connect(function()
+		tween(executeBtn, TweenInfo.new(0.15), { BackgroundColor3 = Theme.AccentCyan })
+	end)
+	executeBtn.MouseLeave:Connect(function()
+		tween(executeBtn, TweenInfo.new(0.15), { BackgroundColor3 = Theme.AccentBlue })
+	end)
+	executeBtn.MouseButton1Click:Connect(function()
+		RunUniversalLoader(GameId)
+	end)
+end
+
+--// GAME HUB PAGE
+do
+	local hubCard = createCard(ScriptsPage, 1)
+	addPadding(hubCard, 16, 18, 16, 18)
+	local hLayout = Instance.new("UIListLayout")
+	hLayout.Padding = UDim.new(0, 10)
+	hLayout.Parent = hubCard
+
+	local hTitle = Instance.new("TextLabel")
+	hTitle.Size = UDim2.new(1, 0, 0, 20)
+	hTitle.BackgroundTransparency = 1
+	hTitle.Font = Enum.Font.GothamBold
+	hTitle.Text = "Mapped Universe IDs"
+	hTitle.TextColor3 = Theme.TextPrimary
+	hTitle.TextSize = 15
+	hTitle.TextXAlignment = Enum.TextXAlignment.Left
+	hTitle.ZIndex = 15
+	hTitle.Parent = hubCard
+
+	local rows = {}
+	local sortedIds = {}
+	for id in pairs(GameScripts) do
+		table.insert(sortedIds, id)
+	end
+	table.sort(sortedIds)
+
+	for idx, id in ipairs(sortedIds) do
+		local url = GameScripts[id]
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(1, 0, 0, 42)
+		row.LayoutOrder = idx
+		row.BackgroundColor3 = Theme.CardElevated
+		row.BackgroundTransparency = 0.45
+		row.ZIndex = 15
+		row.Parent = hubCard
+		addCorner(row, 10)
+		addStroke(row, (id == GameId) and Theme.AccentBlue or Theme.BorderSubtle, 1, (id == GameId) and 0.2 or 0.45)
+		addPadding(row, 6, 10, 6, 12)
+
+		local idLbl = Instance.new("TextLabel")
+		idLbl.Size = UDim2.new(0, 150, 1, 0)
+		idLbl.BackgroundTransparency = 1
+		idLbl.Font = Enum.Font.GothamBold
+		idLbl.Text = tostring(id) .. (id == GameId and "  ★" or "")
+		idLbl.TextColor3 = (id == GameId) and Theme.AccentCyan or Theme.TextPrimary
+		idLbl.TextSize = 12
+		idLbl.TextXAlignment = Enum.TextXAlignment.Left
+		idLbl.ZIndex = 16
+		idLbl.Parent = row
+
+		local urlLbl = Instance.new("TextLabel")
+		urlLbl.Size = UDim2.new(1, -245, 1, 0)
+		urlLbl.Position = UDim2.new(0, 154, 0, 0)
+		urlLbl.BackgroundTransparency = 1
+		urlLbl.Font = Enum.Font.Gotham
+		urlLbl.Text = url
+		urlLbl.TextColor3 = Theme.TextSecondary
+		urlLbl.TextSize = 11
+		urlLbl.TextTruncate = Enum.TextTruncate.AtEnd
+		urlLbl.TextXAlignment = Enum.TextXAlignment.Left
+		urlLbl.ZIndex = 16
+		urlLbl.Parent = row
+
+		local runBtn = Instance.new("TextButton")
+		runBtn.Size = UDim2.fromOffset(74, 28)
+		runBtn.Position = UDim2.new(1, 0, 0.5, 0)
+		runBtn.AnchorPoint = Vector2.new(1, 0.5)
+		runBtn.BackgroundColor3 = Theme.InputBg
+		runBtn.AutoButtonColor = false
+		runBtn.Font = Enum.Font.GothamBold
+		runBtn.Text = "Load"
+		runBtn.TextColor3 = Theme.AccentCyan
+		runBtn.TextSize = 11
+		runBtn.ZIndex = 16
+		runBtn.Parent = row
+		addCorner(runBtn, 8)
+		addStroke(runBtn, Theme.BorderSubtle, 1, 0.25)
+
+		runBtn.MouseButton1Click:Connect(function()
+			RunUniversalLoader(id)
+		end)
+
+		table.insert(rows, { frame = row, searchKey = (tostring(id) .. " " .. url):lower() })
+	end
+
+	SearchInput:GetPropertyChangedSignal("Text"):Connect(function()
+		local q = SearchInput.Text:lower():gsub("^%s+", ""):gsub("%s+$", "")
+		for _, item in ipairs(rows) do
+			item.frame.Visible = (q == "") or (string.find(item.searchKey, q, 1, true) ~= nil)
+		end
+	end)
+end
+
+--// AUDIO PAGE
+do
+	local audioCard = createCard(AudioPage, 1)
+	addPadding(audioCard, 16, 18, 16, 18)
+	local aLayout = Instance.new("UIListLayout")
+	aLayout.Padding = UDim.new(0, 10)
+	aLayout.Parent = audioCard
+
+	local aTitle = Instance.new("TextLabel")
+	aTitle.Size = UDim2.new(1, 0, 0, 20)
+	aTitle.BackgroundTransparency = 1
+	aTitle.Font = Enum.Font.GothamBold
+	aTitle.Text = "Background Soundtrack"
+	aTitle.TextColor3 = Theme.TextPrimary
+	aTitle.TextSize = 15
+	aTitle.TextXAlignment = Enum.TextXAlignment.Left
+	aTitle.ZIndex = 15
+	aTitle.Parent = audioCard
+
+	createToggleRow(audioCard, "Loop Ambient Track", "Continuously loop SoundId 6530245385 while active", Sound.Looped, 2, function(v)
+		Sound.Looped = v
+	end)
+
+	createToggleRow(audioCard, "Audio Playback", "Play or stop background audio (off by default for stealth)", STEALTH.EnableAudio, 3, function(v)
+		STEALTH.EnableAudio = v
+		if v then
+			Sound:Play()
+		else
+			Sound:Stop()
+		end
+	end)
+end
+
+--// SETTINGS PAGE
+do
+	local setCard = createCard(SettingsPage, 1)
+	addPadding(setCard, 16, 18, 16, 18)
+	local sLayout = Instance.new("UIListLayout")
+	sLayout.Padding = UDim.new(0, 10)
+	sLayout.Parent = setCard
+
+	local sTitle = Instance.new("TextLabel")
+	sTitle.Size = UDim2.new(1, 0, 0, 20)
+	sTitle.BackgroundTransparency = 1
+	sTitle.Font = Enum.Font.GothamBold
+	sTitle.Text = "Interface & Stealth Preferences"
+	sTitle.TextColor3 = Theme.TextPrimary
+	sTitle.TextSize = 15
+	sTitle.TextXAlignment = Enum.TextXAlignment.Left
+	sTitle.ZIndex = 15
+	sTitle.Parent = setCard
+
+	createDropdown(setCard, "Loader Duration", { "5 Seconds", "10 Seconds" }, "5 Seconds", 2, function(choice)
+		LoadDuration = (choice == "10 Seconds") and 10 or 5
+	end)
+
+	createToggleRow(setCard, "Console Debug Logs", "Print loader and error messages to console", STEALTH.DebugLogs, 3, function(v)
+		STEALTH.DebugLogs = v
+	end)
+
+	createToggleRow(setCard, "Ambient Glow Accent", "Subtle electric blue highlight on active panels", true, 4, function(v)
+		TopAccentLine.Visible = v
+		AmbientGlow.Visible = v
+	end)
+end
+
+--// NAVIGATION SWITCHER
+local function selectPage(pageName)
+	PageTitle.Text = pageName
+	for name, page in pairs(Pages) do
+		page.Visible = (name == pageName)
+	end
+
+	for name, nav in pairs(NavItems) do
+		local active = (name == pageName)
+		tween(nav.btn, TweenInfo.new(0.16), {
+			BackgroundColor3 = active and Theme.CardElevated or Theme.SidebarBg,
+			BackgroundTransparency = active and 0.15 or 1,
+		})
+		tween(nav.indicator, TweenInfo.new(0.16), {
+			BackgroundTransparency = active and 0 or 1,
+		})
+		tween(nav.label, TweenInfo.new(0.16), {
+			TextColor3 = active and Theme.TextPrimary or Theme.TextSecondary,
+		})
+	end
+
+	for name, tabBtn in pairs(SubTabButtons) do
+		local active = (name == pageName)
+		tween(tabBtn, TweenInfo.new(0.16), {
+			BackgroundColor3 = active and Theme.AccentBlue or Theme.SidebarBg,
+			BackgroundTransparency = active and 0 or 1,
+			TextColor3 = active and Theme.TextPrimary or Theme.TextSecondary,
+		})
+	end
+end
+
+local navDefs = {
+	{ name = "Overview", icon = "◈", order = 1 },
+	{ name = "Game Hub", icon = "⊞", order = 2 },
+	{ name = "Audio",    icon = "♫", order = 3 },
+	{ name = "Settings", icon = "⚙", order = 4 },
+}
+
+for _, def in ipairs(navDefs) do
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, 0, 0, 38)
+	btn.LayoutOrder = def.order
+	btn.BackgroundColor3 = Theme.CardElevated
+	btn.BackgroundTransparency = 1
+	btn.AutoButtonColor = false
+	btn.Text = ""
+	btn.ZIndex = 14
+	btn.Parent = NavContainer
+	addCorner(btn, 10)
+
+	local indicator = Instance.new("Frame")
+	indicator.Size = UDim2.new(0, 3, 0.58, 0)
+	indicator.Position = UDim2.new(0, 4, 0.5, 0)
+	indicator.AnchorPoint = Vector2.new(0, 0.5)
+	indicator.BackgroundColor3 = Theme.AccentCyan
+	indicator.BackgroundTransparency = 1
+	indicator.BorderSizePixel = 0
+	indicator.ZIndex = 15
+	indicator.Parent = btn
+	addCorner(indicator, 2)
+
+	local iconLbl = Instance.new("TextLabel")
+	iconLbl.Size = UDim2.fromOffset(24, 24)
+	iconLbl.Position = UDim2.new(0, 14, 0.5, 0)
+	iconLbl.AnchorPoint = Vector2.new(0, 0.5)
+	iconLbl.BackgroundTransparency = 1
+	iconLbl.Font = Enum.Font.GothamBold
+	iconLbl.Text = def.icon
+	iconLbl.TextColor3 = Theme.AccentCyan
+	iconLbl.TextSize = 14
+	iconLbl.ZIndex = 15
+	iconLbl.Parent = btn
+
+	local txtLbl = Instance.new("TextLabel")
+	txtLbl.Size = UDim2.new(1, -46, 1, 0)
+	txtLbl.Position = UDim2.new(0, 42, 0, 0)
+	txtLbl.BackgroundTransparency = 1
+	txtLbl.Font = Enum.Font.GothamMedium
+	txtLbl.Text = def.name
+	txtLbl.TextColor3 = Theme.TextSecondary
+	txtLbl.TextSize = 13
+	txtLbl.TextXAlignment = Enum.TextXAlignment.Left
+	txtLbl.ZIndex = 15
+	txtLbl.Parent = btn
+
+	NavItems[def.name] = { btn = btn, indicator = indicator, label = txtLbl }
+
+	btn.MouseButton1Click:Connect(function()
+		selectPage(def.name)
+	end)
+
+	local tab = Instance.new("TextButton")
+	tab.Size = UDim2.new(0, 106, 1, 0)
+	tab.LayoutOrder = def.order
+	tab.BackgroundColor3 = Theme.SidebarBg
+	tab.BackgroundTransparency = 1
+	tab.AutoButtonColor = false
+	tab.Font = Enum.Font.GothamBold
+	tab.Text = def.name
+	tab.TextColor3 = Theme.TextSecondary
+	tab.TextSize = 12
+	tab.ZIndex = 14
+	tab.Parent = SubTabBar
+	addCorner(tab, 8)
+
+	SubTabButtons[def.name] = tab
+	tab.MouseButton1Click:Connect(function()
+		selectPage(def.name)
+	end)
+end
+
+SettingsBtn.MouseButton1Click:Connect(function()
+	selectPage("Settings")
+end)
+
+local minimized = false
+MinimizeBtn.MouseButton1Click:Connect(function()
+	minimized = not minimized
+	Sidebar.Visible = not minimized
+	SubTabBar.Visible = not minimized
+	PageBody.Visible = not minimized
+	tween(MainWindow, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+		Size = minimized and UDim2.fromOffset(920, 64) or UDim2.fromOffset(920, 560),
+	})
+end)
+
+selectPage("Overview")
+
+--// TRANSITION TO MAIN UI & RUN LOADER
+task.delay(LoadDuration, function()
+	tween(SplashOverlay, TweenInfo.new(0.35), { BackgroundTransparency = 1 })
+	task.wait(0.2)
+	SplashOverlay.Visible = false
+	MainWindow.Visible = true
+	RunUniversalLoader(GameId)
+end)
+
+--// OPTIONAL AUDIO STOP TIMER
+task.delay(60, function()
+	if Sound and Sound.Playing then
+		Sound:Stop()
+		log("Vision Hub Music Stopped by kosta")
+	end
+end)
