@@ -1,5 +1,6 @@
 --[[
-	Adaptive Game Analysis AI (Remote Spy + Filters Edition) - PART 1 OF 2
+	Adaptive Game Analysis AI (Studio RemoteDispatch + Test Runner) - PART 1 OF 2
+	LocalScript -> StarterPlayerScripts
 	Run Part 1 first, then run Part 2 immediately after.
 ]]
 
@@ -15,44 +16,9 @@ local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 local TOGGLE_KEY = Enum.KeyCode.RightShift
 local GUI_NAME = "GameAnalysisAI"
 
-local function getSafeGuiParent()
-	if typeof(gethui) == "function" then
-		local ok, hui = pcall(gethui)
-		if ok and typeof(hui) == "Instance" then
-			return hui
-		end
-	end
-	local okCore, coreGui = pcall(function()
-		return game:GetService("CoreGui")
-	end)
-	if okCore and coreGui then
-		local testOk = pcall(function()
-			local probe = Instance.new("Folder")
-			probe.Name = "__GuiProbe"
-			probe.Parent = coreGui
-			probe:Destroy()
-		end)
-		if testOk then
-			return coreGui
-		end
-	end
-	return PlayerGui
+if PlayerGui:FindFirstChild(GUI_NAME) then
+	PlayerGui[GUI_NAME]:Destroy()
 end
-
-local GuiParent = getSafeGuiParent()
-
-local function cleanupExistingGui()
-	for _, parent in ipairs({ GuiParent, PlayerGui }) do
-		if parent then
-			local existing = parent:FindFirstChild(GUI_NAME)
-			if existing then
-				existing:Destroy()
-			end
-		end
-	end
-end
-
-cleanupExistingGui()
 
 --==================================================
 --  GAME IDENTITY
@@ -77,74 +43,45 @@ end)
 --  PENDING STATE
 --==================================================
 local Pending = {
-	Feature = nil, -- "silentaim", "speed", "stamina", "esp", "fly", "noclip", "custom"
+	Feature = nil, -- "silentaim", "speed", "remote_test", "custom"
 	WithGUI = nil, -- true / false / nil
 	OriginalRequest = "",
 	Findings = nil
 }
 
 --==================================================
---  LIVE REMOTE SPY ENGINE
+--  STUDIO REMOTE DISPATCH, OVERRIDE & TEST RUNNER
 --==================================================
-local METHOD_CYCLE = { "ALL", "FireServer", "InvokeServer" }
-
-local SpyState = {
-	Logs = {}, -- { Method = "FireServer"|"InvokeServer", Text = string }
-	Paused = false,
+local RemoteDispatch = {
+	LoggingEnabled = true,
 	MaxLogs = 150,
-	HookInstalled = false,
-	StatusText = "Initializing...",
-	FilterText = "",
-	MethodFilter = "ALL" -- "ALL" | "FireServer" | "InvokeServer"
+	Logs = {}, -- { Method = "FireServer", Remote = RemoteEvent, Text = string }
+	Overrides = {}, -- [RemoteEvent] = { [argIndex] = replacementValue }
+	FilterText = ""
 }
 
-local function cycleMethodFilter()
-	local idx = table.find(METHOD_CYCLE, SpyState.MethodFilter) or 1
-	local nextIdx = (idx % #METHOD_CYCLE) + 1
-	SpyState.MethodFilter = METHOD_CYCLE[nextIdx]
-end
-
-local function matchesSpyFilter(logEntry)
-	if SpyState.MethodFilter ~= "ALL" and logEntry.Method ~= SpyState.MethodFilter then
-		return false
-	end
-	local query = string.lower(SpyState.FilterText or "")
-	if query ~= "" then
-		local haystack = string.lower(logEntry.Text or "")
-		if not string.find(haystack, query, 1, true) then
-			return false
-		end
-	end
-	return true
-end
-
-local function getFilteredLogs()
-	local out = {}
-	for _, entry in ipairs(SpyState.Logs) do
-		if matchesSpyFilter(entry) then
-			table.insert(out, entry)
-		end
-	end
-	return out
-end
-
-local function formatArg(val, depth, visited)
+local function describeValue(val, depth, visited)
 	depth = depth or 0
 	visited = visited or {}
-
 	local t = typeof(val)
+
 	if t == "string" then
 		if #val > 80 then
 			return string.format("%q...(%d)", string.sub(val, 1, 80), #val)
 		end
 		return string.format("%q", val)
-	elseif t == "number" or t == "boolean" or t == "nil" then
+	elseif t == "number" then
+		if val ~= val then
+			return "number(NaN)"
+		end
+		return tostring(val)
+	elseif t == "boolean" or t == "nil" then
 		return tostring(val)
 	elseif t == "Instance" then
-		local okPath, fullName = pcall(function()
+		local ok, fullName = pcall(function()
 			return val:GetFullName()
 		end)
-		return string.format("[%s: %s]", val.ClassName, okPath and fullName or val.Name)
+		return string.format("<%s: %s>", val.ClassName, ok and fullName or val.Name)
 	elseif t == "Vector3" then
 		return string.format("Vector3(%.2f, %.2f, %.2f)", val.X, val.Y, val.Z)
 	elseif t == "Vector2" then
@@ -154,118 +91,160 @@ local function formatArg(val, depth, visited)
 		return string.format("CFrame(%.2f, %.2f, %.2f)", p.X, p.Y, p.Z)
 	elseif t == "Color3" then
 		return string.format("Color3(%d, %d, %d)", math.round(val.R * 255), math.round(val.G * 255), math.round(val.B * 255))
-	elseif t == "EnumItem" then
-		return tostring(val)
 	elseif t == "table" then
 		if depth >= 2 or visited[val] then
 			return "{...}"
 		end
 		visited[val] = true
-		local parts = {}
+		local items = {}
 		local count = 0
 		for k, v in pairs(val) do
 			count += 1
 			if count > 8 then
-				table.insert(parts, "...")
+				table.insert(items, "...")
 				break
 			end
-			table.insert(parts, tostring(k) .. "=" .. formatArg(v, depth + 1, visited))
+			table.insert(items, string.format("[%s]=%s", tostring(k), describeValue(v, depth + 1, visited)))
 		end
 		visited[val] = nil
-		return "{" .. table.concat(parts, ", ") .. "}"
+		return "{" .. table.concat(items, ", ") .. "}"
 	end
 
-	return string.format("<%s>", t)
+	return string.format("(%s)", t)
 end
 
-local function formatArgsList(argsTable, argCount)
-	if argCount == 0 then
-		return "(none)"
-	end
-	local items = {}
-	for i = 1, argCount do
-		local ok, formatted = pcall(formatArg, argsTable[i], 0, {})
-		items[i] = string.format("[%d] %s", i, ok and formatted or "<err>")
-	end
-	return table.concat(items, " | ")
+function RemoteDispatch.setOverride(remote, argIndex, value)
+	assert(typeof(remote) == "Instance" and remote:IsA("RemoteEvent"), "Expected RemoteEvent")
+	assert(type(argIndex) == "number" and argIndex >= 1, "argIndex must be >= 1")
+	RemoteDispatch.Overrides[remote] = RemoteDispatch.Overrides[remote] or {}
+	RemoteDispatch.Overrides[remote][argIndex] = value
 end
 
-local function recordRemoteCall(methodName, remoteObj, ...)
-	if SpyState.Paused then
-		return
+function RemoteDispatch.clearOverrides(remote)
+	if remote then
+		RemoteDispatch.Overrides[remote] = nil
+	else
+		table.clear(RemoteDispatch.Overrides)
 	end
-	local n = select("#", ...)
-	local packed = { ... }
+end
 
-	local okPath, path = pcall(function()
-		return remoteObj:GetFullName()
-	end)
-	local argSummary = formatArgsList(packed, n)
-	local formattedText = string.format(
-		"%s  [%s] %s\n    Args (%d): %s",
+function RemoteDispatch.fire(remote, ...)
+	assert(typeof(remote) == "Instance" and remote:IsA("RemoteEvent"), "Expected RemoteEvent")
+
+	local argc = select("#", ...)
+	local rawArgs = { ... }
+	local remoteOverrides = RemoteDispatch.Overrides[remote]
+
+	local finalArgs = table.create(argc)
+	local logParts = table.create(argc)
+
+	for i = 1, argc do
+		local original = rawArgs[i]
+		local hasOverride = remoteOverrides ~= nil and remoteOverrides[i] ~= nil
+		local chosen = hasOverride and remoteOverrides[i] or original
+		finalArgs[i] = chosen
+
+		if hasOverride then
+			logParts[i] = string.format(
+				"[%d] %s -> OVERRIDDEN to %s",
+				i,
+				describeValue(original, 0, {}),
+				describeValue(chosen, 0, {})
+			)
+		else
+			logParts[i] = string.format("[%d] %s", i, describeValue(chosen, 0, {}))
+		end
+	end
+
+	local argSummary = argc > 0 and table.concat(logParts, " | ") or "(none)"
+	local entryText = string.format(
+		"%s  [FireServer] %s\n    Args (%d): %s",
 		os.date("%H:%M:%S"),
-		methodName,
-		okPath and path or tostring(remoteObj),
-		n,
+		remote:GetFullName(),
+		argc,
 		argSummary
 	)
 
-	table.insert(SpyState.Logs, {
-		Method = methodName,
-		Text = formattedText
+	table.insert(RemoteDispatch.Logs, {
+		Method = "FireServer",
+		Remote = remote,
+		Text = entryText
 	})
-	if #SpyState.Logs > SpyState.MaxLogs then
-		table.remove(SpyState.Logs, 1)
-	end
-end
-
-getgenv = typeof(getgenv) == "function" and getgenv or function()
-	return _G
-end
-
-getgenv().__GameAnalysisSpySink = recordRemoteCall
-
-local function installRemoteSpyHook()
-	if getgenv().__GameAnalysisSpyHooked then
-		SpyState.HookInstalled = true
-		SpyState.StatusText = "Active (__namecall hook attached)"
-		return
+	if #RemoteDispatch.Logs > RemoteDispatch.MaxLogs then
+		table.remove(RemoteDispatch.Logs, 1)
 	end
 
-	if typeof(hookmetamethod) == "function" and typeof(getnamecallmethod) == "function" then
-		local okHook, err = pcall(function()
-			local oldNamecall
-			oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-				local method = getnamecallmethod()
-				if (method == "FireServer" or method == "InvokeServer") and typeof(self) == "Instance" then
-					local isRemote = (method == "FireServer" and self:IsA("RemoteEvent"))
-						or (method == "InvokeServer" and self:IsA("RemoteFunction"))
-					if isRemote then
-						local sink = getgenv().__GameAnalysisSpySink
-						if typeof(sink) == "function" then
-							pcall(sink, method, self, ...)
-						end
-					end
-				end
-				return oldNamecall(self, ...)
-			end))
-			getgenv().__GameAnalysisSpyHooked = true
-		end)
+	if RemoteDispatch.LoggingEnabled then
+		print(string.format("[RemoteDispatch] %s | Args (%d): %s", remote:GetFullName(), argc, argSummary))
+	end
 
-		if okHook then
-			SpyState.HookInstalled = true
-			SpyState.StatusText = "Active (__namecall hook attached)"
-		else
-			SpyState.HookInstalled = false
-			SpyState.StatusText = "Hook failed: " .. tostring(err)
-		end
+	remote:FireServer(table.unpack(finalArgs, 1, argc))
+end
+
+local function runPresetTestCase(remote, presetName)
+	if not remote or not remote:IsA("RemoteEvent") then
+		warn("[TestRunner] Select a valid RemoteEvent first.")
+		return false, "No RemoteEvent selected"
+	end
+
+	local samplePart = workspace:FindFirstChildWhichIsA("BasePart")
+	local presets = {
+		pass_valid = {
+			label = "PASS Baseline (\"Slash\", 25, part)",
+			args = { "Slash", 25, samplePart }
+		},
+		reject_bounds = {
+			label = "REJECT Bounds (\"Slash\", 9999, part)",
+			args = { "Slash", 9999, samplePart }
+		},
+		reject_type = {
+			label = "REJECT Type (12345, 25, part)",
+			args = { 12345, 25, samplePart }
+		},
+		reject_nan = {
+			label = "REJECT NaN (\"Slash\", 0/0, part)",
+			args = { "Slash", 0 / 0, samplePart }
+		}
+	}
+
+	local chosen = presets[presetName]
+	if not chosen then
+		return false, "Unknown preset: " .. tostring(presetName)
+	end
+
+	local ok, err = pcall(function()
+		RemoteDispatch.fire(remote, table.unpack(chosen.args, 1, 3))
+	end)
+
+	if ok then
+		print(string.format("[TestRunner] Fired %s -> %s", chosen.label, remote:GetFullName()))
+		return true, chosen.label
 	else
-		SpyState.HookInstalled = false
-		SpyState.StatusText = "Standard LocalScript mode (hookmetamethod unavailable)"
+		warn(string.format("[TestRunner] Failed %s -> %s", chosen.label, tostring(err)))
+		return false, tostring(err)
 	end
 end
 
-installRemoteSpyHook()
+local function matchesDispatchFilter(logEntry)
+	local query = string.lower(RemoteDispatch.FilterText or "")
+	if query ~= "" then
+		local haystack = string.lower(logEntry.Text or "")
+		if not string.find(haystack, query, 1, true) then
+			return false
+		end
+	end
+	return true
+end
+
+local function getFilteredDispatchLogs()
+	local out = {}
+	for _, entry in ipairs(RemoteDispatch.Logs) do
+		if matchesDispatchFilter(entry) then
+			table.insert(out, entry)
+		end
+	end
+	return out
+end
 
 --==================================================
 --  DEEP INVESTIGATION ENGINE
@@ -373,519 +352,323 @@ local function investigate(keywords)
 end
 
 --==================================================
---  SNIPPET GENERATORS
+--  COMPOSABLE STUDIO PATTERN SYNTHESIZER
 --==================================================
-local function buildSnippet(feature, withGUI)
-	if feature == "silentaim" then
-		if withGUI then
-			return [=[
--- Aim Assist + FOV with GUI (Authorized Testing)
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local LocalPlayer = Players.LocalPlayer
-local Camera = workspace.CurrentCamera
-local Mouse = LocalPlayer:GetMouse()
+local PatternLibrary = {}
 
-local Settings = {
-	Enabled = false,
-	FOV = 130,
-	TeamCheck = true,
-	HitPart = "Head",
-	Smoothness = 0.16,
-	ShowFOV = true
-}
-
-local hasDrawing = typeof(Drawing) == "table" and typeof(Drawing.new) == "function"
-local FOVCircle
-if hasDrawing then
-	FOVCircle = Drawing.new("Circle")
-	FOVCircle.Thickness = 1
-	FOVCircle.NumSides = 64
-	FOVCircle.Radius = Settings.FOV
-	FOVCircle.Filled = false
-	FOVCircle.Color = Color3.fromRGB(255, 70, 70)
-	FOVCircle.Visible = false
+function PatternLibrary.header(title, findings)
+	local lines = {
+		"-- " .. title .. " (Studio-Compatible Harness)",
+		"local Players = game:GetService(\"Players\")",
+		"local RunService = game:GetService(\"RunService\")",
+		"local UserInputService = game:GetService(\"UserInputService\")",
+		"local ReplicatedStorage = game:GetService(\"ReplicatedStorage\")",
+		"local LocalPlayer = Players.LocalPlayer",
+		"local PlayerGui = LocalPlayer:WaitForChild(\"PlayerGui\")",
+		"local Camera = workspace.CurrentCamera",
+	}
+	if findings then
+		if findings.Remotes and #findings.Remotes > 0 then
+			table.insert(lines, "-- Discovered Remote: " .. findings.Remotes[1].Path)
+		end
+		if findings.Values and #findings.Values > 0 then
+			table.insert(lines, "-- Discovered Value: " .. findings.Values[1].Path)
+		end
+		if findings.Attributes and #findings.Attributes > 0 then
+			table.insert(lines, "-- Discovered Attribute: " .. findings.Attributes[1].Name .. " on " .. findings.Attributes[1].Path)
+		end
+	end
+	return table.concat(lines, "\n")
 end
 
-local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "AimAssistGUI"
-ScreenGui.ResetOnSpawn = false
-ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+function PatternLibrary.fovRing(radius, colorRGB)
+	return string.format([=[
+local FOV_RADIUS = %d
+local fovEnabled = false
 
-local Frame = Instance.new("Frame")
-Frame.Size = UDim2.new(0, 190, 0, 120)
-Frame.Position = UDim2.new(0, 15, 0.35, 0)
-Frame.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
-Frame.BorderSizePixel = 0
-Frame.Active = true
-Frame.Draggable = true
-Frame.Parent = ScreenGui
-Instance.new("UICorner", Frame).CornerRadius = UDim.new(0, 8)
+local FovGui = Instance.new("ScreenGui")
+FovGui.Name = "CrossPlatformFOV"
+FovGui.ResetOnSpawn = false
+FovGui.IgnoreGuiInset = true
+FovGui.DisplayOrder = 50
+FovGui.Parent = PlayerGui
 
-local Title = Instance.new("TextLabel")
-Title.Size = UDim2.new(1, 0, 0, 26)
-Title.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
-Title.Text = "Aim Assist"
-Title.TextColor3 = Color3.new(1, 1, 1)
-Title.Font = Enum.Font.GothamBold
-Title.TextSize = 14
-Title.Parent = Frame
+local FovRing = Instance.new("Frame")
+FovRing.Name = "FovCircle"
+FovRing.AnchorPoint = Vector2.new(0.5, 0.5)
+FovRing.Size = UDim2.fromOffset(FOV_RADIUS * 2, FOV_RADIUS * 2)
+FovRing.Position = UDim2.fromScale(0.5, 0.5)
+FovRing.BackgroundTransparency = 1
+FovRing.Visible = false
+FovRing.Parent = FovGui
 
-local Toggle = Instance.new("TextButton")
-Toggle.Size = UDim2.new(0.9, 0, 0, 34)
-Toggle.Position = UDim2.new(0.05, 0, 0, 40)
-Toggle.BackgroundColor3 = Color3.fromRGB(180, 50, 50)
-Toggle.Text = "OFF"
-Toggle.TextColor3 = Color3.new(1, 1, 1)
-Toggle.Font = Enum.Font.GothamBold
-Toggle.Parent = Frame
-Instance.new("UICorner", Toggle).CornerRadius = UDim.new(0, 6)
+local FovCorner = Instance.new("UICorner")
+FovCorner.CornerRadius = UDim.new(1, 0)
+FovCorner.Parent = FovRing
 
-Toggle.MouseButton1Click:Connect(function()
-	Settings.Enabled = not Settings.Enabled
-	Toggle.Text = Settings.Enabled and "ON" or "OFF"
-	Toggle.BackgroundColor3 = Settings.Enabled and Color3.fromRGB(50, 170, 80) or Color3.fromRGB(180, 50, 50)
-	if FOVCircle then
-		FOVCircle.Visible = Settings.Enabled and Settings.ShowFOV
+local FovStroke = Instance.new("UIStroke")
+FovStroke.Thickness = 2
+FovStroke.Color = Color3.fromRGB(%d, %d, %d)
+FovStroke.Transparency = 0.15
+FovStroke.Parent = FovRing
+
+local function getAimOrigin()
+	local vp = Camera.ViewportSize
+	local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+	if not UserInputService.TouchEnabled then
+		local mouseLoc = UserInputService:GetMouseLocation()
+		if mouseLoc.X > 0 or mouseLoc.Y > 0 then
+			return mouseLoc
+		end
 	end
-end)
+	return center
+end
+]=], radius, colorRGB[1], colorRGB[2], colorRGB[3])
+end
 
-local function getClosest()
-	local closest, shortest = nil, Settings.FOV
+function PatternLibrary.targetResolver(hitPart, teamCheck)
+	return string.format([=[
+local HIT_PART = %q
+local TEAM_CHECK = %s
+
+local function findClosestInFOV(originPos, maxRadius)
+	local bestPart, bestDist = nil, maxRadius
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr ~= LocalPlayer and plr.Character then
 			local hum = plr.Character:FindFirstChildOfClass("Humanoid")
 			if hum and hum.Health > 0 then
-				if Settings.TeamCheck and plr.Team and plr.Team == LocalPlayer.Team then
+				if TEAM_CHECK and plr.Team and LocalPlayer.Team and plr.Team == LocalPlayer.Team then
 					continue
 				end
-				local part = plr.Character:FindFirstChild(Settings.HitPart) or plr.Character:FindFirstChild("HumanoidRootPart")
-				if part then
-					local screen, onScreen = Camera:WorldToViewportPoint(part.Position)
-					if onScreen then
-						local mag = (Vector2.new(screen.X, screen.Y) - Vector2.new(Mouse.X, Mouse.Y)).Magnitude
-						if mag < shortest then
-							shortest = mag
-							closest = part
+				local part = plr.Character:FindFirstChild(HIT_PART) or plr.Character:FindFirstChild("HumanoidRootPart")
+				if part and part:IsA("BasePart") then
+					local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
+					if onScreen and screenPos.Z > 0 then
+						local dist = (Vector2.new(screenPos.X, screenPos.Y) - originPos).Magnitude
+						if dist <= bestDist then
+							bestDist = dist
+							bestPart = part
 						end
 					end
 				end
 			end
 		end
 	end
-	return closest
+	return bestPart
+end
+]=], hitPart, tostring(teamCheck))
 end
 
-RunService.RenderStepped:Connect(function()
-	local mousePos = Vector2.new(Mouse.X, Mouse.Y)
-	if FOVCircle then
-		FOVCircle.Position = mousePos + Vector2.new(0, 36)
-		FOVCircle.Radius = Settings.FOV
-		FOVCircle.Visible = Settings.Enabled and Settings.ShowFOV
-	end
-	if not Settings.Enabled then return end
-	local target = getClosest()
-	if target then
-		local sp = Camera:WorldToViewportPoint(target.Position)
-		local delta = (Vector2.new(sp.X, sp.Y) - mousePos) * Settings.Smoothness
-		if typeof(mousemoverel) == "function" then
-			mousemoverel(delta.X, delta.Y)
-		end
-	end
+function PatternLibrary.toggleGui(guiName, titleText, initialState, onToggleBody)
+	return string.format([=[
+local ControlGui = Instance.new("ScreenGui")
+ControlGui.Name = %q
+ControlGui.ResetOnSpawn = false
+ControlGui.DisplayOrder = 60
+ControlGui.Parent = PlayerGui
+
+local Panel = Instance.new("Frame")
+Panel.Size = UDim2.fromOffset(180, 96)
+Panel.Position = UDim2.new(0, 16, 0.35, 0)
+Panel.BackgroundColor3 = Color3.fromRGB(22, 22, 30)
+Panel.BorderSizePixel = 0
+Panel.Active = true
+Panel.Draggable = true
+Panel.Parent = ControlGui
+Instance.new("UICorner", Panel).CornerRadius = UDim.new(0, 8)
+
+local Header = Instance.new("TextLabel")
+Header.Size = UDim2.new(1, 0, 0, 26)
+Header.BackgroundColor3 = Color3.fromRGB(34, 34, 46)
+Header.Text = %q
+Header.TextColor3 = Color3.new(1, 1, 1)
+Header.Font = Enum.Font.GothamBold
+Header.TextSize = 13
+Header.Parent = Panel
+
+local Btn = Instance.new("TextButton")
+Btn.Size = UDim2.new(0.88, 0, 0, 40)
+Btn.Position = UDim2.new(0.06, 0, 0, 38)
+Btn.BackgroundColor3 = %s
+Btn.Text = %q
+Btn.TextColor3 = Color3.new(1, 1, 1)
+Btn.Font = Enum.Font.GothamBold
+Btn.TextSize = 14
+Btn.BorderSizePixel = 0
+Btn.Parent = Panel
+Instance.new("UICorner", Btn).CornerRadius = UDim.new(0, 6)
+
+Btn.MouseButton1Click:Connect(function()
+%s
 end)
-
-print("Aim Assist + GUI ready")
-]=]
-		else
-			return [=[
--- Aim Assist + FOV (No GUI)
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
-local LocalPlayer = Players.LocalPlayer
-local Camera = workspace.CurrentCamera
-local Mouse = LocalPlayer:GetMouse()
-
-local Settings = {
-	Enabled = true,
-	FOV = 130,
-	TeamCheck = true,
-	HitPart = "Head",
-	Smoothness = 0.16,
-	ShowFOV = true,
-	ToggleKey = Enum.KeyCode.RightControl
-}
-
-local hasDrawing = typeof(Drawing) == "table" and typeof(Drawing.new) == "function"
-local FOVCircle
-if hasDrawing then
-	FOVCircle = Drawing.new("Circle")
-	FOVCircle.Thickness = 1
-	FOVCircle.NumSides = 64
-	FOVCircle.Radius = Settings.FOV
-	FOVCircle.Filled = false
-	FOVCircle.Color = Color3.fromRGB(255, 70, 70)
-	FOVCircle.Visible = true
+]=],
+		guiName,
+		titleText,
+		initialState and "Color3.fromRGB(48, 165, 85)" or "Color3.fromRGB(180, 55, 55)",
+		initialState and "ENABLED" or "DISABLED",
+		onToggleBody
+	)
 end
 
-local function getClosest()
-	local closest, shortest = nil, Settings.FOV
-	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= LocalPlayer and plr.Character then
-			local hum = plr.Character:FindFirstChildOfClass("Humanoid")
-			if hum and hum.Health > 0 then
-				if Settings.TeamCheck and plr.Team and plr.Team == LocalPlayer.Team then
-					continue
-				end
-				local part = plr.Character:FindFirstChild(Settings.HitPart) or plr.Character:FindFirstChild("HumanoidRootPart")
-				if part then
-					local screen, onScreen = Camera:WorldToViewportPoint(part.Position)
-					if onScreen then
-						local mag = (Vector2.new(screen.X, screen.Y) - Vector2.new(Mouse.X, Mouse.Y)).Magnitude
-						if mag < shortest then
-							shortest = mag
-							closest = part
-						end
-					end
-				end
-			end
-		end
+function PatternLibrary.dispatchTestHarness(findings, withGUI)
+	local remotePath = "ReplicatedStorage.Remotes.TestAction"
+	if findings and findings.Remotes and #findings.Remotes > 0 then
+		remotePath = findings.Remotes[1].Path
 	end
-	return closest
+
+	local body = string.format([=[
+local TARGET_PATH = %q
+local overrides = {} -- [argIndex] = value
+
+local function logAndFire(remote: RemoteEvent, ...: any)
+	local argc = select("#", ...)
+	local rawArgs = { ... }
+	local outArgs = table.create(argc)
+	for i = 1, argc do
+		outArgs[i] = (overrides[i] ~= nil) and overrides[i] or rawArgs[i]
+	end
+	print(string.format("[DispatchHarness] Firing %s with %d arg(s)", remote:GetFullName(), argc), table.unpack(outArgs, 1, argc))
+	remote:FireServer(table.unpack(outArgs, 1, argc))
 end
 
-RunService.RenderStepped:Connect(function()
-	local mousePos = Vector2.new(Mouse.X, Mouse.Y)
-	if FOVCircle then
-		FOVCircle.Position = mousePos + Vector2.new(0, 36)
-		FOVCircle.Radius = Settings.FOV
-		FOVCircle.Visible = Settings.Enabled and Settings.ShowFOV
-	end
-	if not Settings.Enabled then return end
-	local target = getClosest()
-	if target then
-		local sp = Camera:WorldToViewportPoint(target.Position)
-		local delta = (Vector2.new(sp.X, sp.Y) - mousePos) * Settings.Smoothness
-		if typeof(mousemoverel) == "function" then
-			mousemoverel(delta.X, delta.Y)
-		end
-	end
-end)
-
+local overridesActive = false
 UserInputService.InputBegan:Connect(function(input, gpe)
 	if gpe then return end
-	if input.KeyCode == Settings.ToggleKey then
-		Settings.Enabled = not Settings.Enabled
-		print("Aim Assist:", Settings.Enabled and "ON" or "OFF")
+	if input.KeyCode == Enum.KeyCode.F6 then
+		overridesActive = not overridesActive
+		overrides[2] = overridesActive and 999 or nil
+		print("[DispatchHarness] Arg[2] override:", overridesActive)
 	end
 end)
 
-print("Aim Assist loaded | Toggle: RightControl")
-]=]
+print("[DispatchHarness] Ready for path:", TARGET_PATH)
+]=], remotePath)
+
+	if withGUI then
+		local toggleLogic = [[
+	overridesActive = not overridesActive
+	overrides[2] = overridesActive and 999 or nil
+	Btn.Text = overridesActive and "OVERRIDE: ON" or "OVERRIDE: OFF"
+	Btn.BackgroundColor3 = overridesActive and Color3.fromRGB(48, 165, 85) or Color3.fromRGB(180, 55, 55)
+]]
+		return body .. "\n" .. PatternLibrary.toggleGui("DispatchOverrideGui", "Arg[2] Override", false, toggleLogic)
+	end
+	return body
+end
+
+local function buildSnippet(feature, withGUI, findings)
+	local blocks = {}
+
+	if feature == "silentaim" then
+		table.insert(blocks, PatternLibrary.header("Cross-Platform FOV & Target Finder", findings))
+		table.insert(blocks, PatternLibrary.fovRing(130, { 255, 85, 85 }))
+		table.insert(blocks, PatternLibrary.targetResolver("Head", true))
+		table.insert(blocks, [[
+RunService.RenderStepped:Connect(function()
+	local origin = getAimOrigin()
+	FovRing.Position = UDim2.fromOffset(origin.X, origin.Y)
+	FovRing.Size = UDim2.fromOffset(FOV_RADIUS * 2, FOV_RADIUS * 2)
+	FovRing.Visible = fovEnabled
+	if not fovEnabled then return end
+	local candidate = findClosestInFOV(origin, FOV_RADIUS)
+	if candidate then
+		-- Inspect candidate in Studio without mutating camera or input
+	end
+end)
+]])
+		if withGUI then
+			local toggleLogic = [[
+	fovEnabled = not fovEnabled
+	Btn.Text = fovEnabled and "ENABLED" or "DISABLED"
+	Btn.BackgroundColor3 = fovEnabled and Color3.fromRGB(48, 165, 85) or Color3.fromRGB(180, 55, 55)
+	FovRing.Visible = fovEnabled
+]]
+			table.insert(blocks, PatternLibrary.toggleGui("FovAimGui", "FOV Ring", false, toggleLogic))
 		end
 	elseif feature == "speed" then
+		table.insert(blocks, PatternLibrary.header("Movement Speed Test", findings))
+		table.insert(blocks, [[
+local TARGET_SPEED = 32
+local speedEnabled = true
+
+RunService.Heartbeat:Connect(function()
+	if not speedEnabled then return end
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum and hum.WalkSpeed ~= TARGET_SPEED then
+		hum.WalkSpeed = TARGET_SPEED
+	end
+end)
+]])
 		if withGUI then
-			return [=[
--- Speed with GUI
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local LocalPlayer = Players.LocalPlayer
-local SPEED = 32
-local enabled = true
-
-local sg = Instance.new("ScreenGui")
-sg.Name = "SpeedGUI"
-sg.ResetOnSpawn = false
-sg.Parent = LocalPlayer:WaitForChild("PlayerGui")
-
-local f = Instance.new("Frame")
-f.Size = UDim2.new(0, 150, 0, 70)
-f.Position = UDim2.new(0, 15, 0.3, 0)
-f.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
-f.Active = true
-f.Draggable = true
-f.Parent = sg
-Instance.new("UICorner", f).CornerRadius = UDim.new(0, 8)
-
-local b = Instance.new("TextButton")
-b.Size = UDim2.new(0.9, 0, 0, 34)
-b.Position = UDim2.new(0.05, 0, 0.25, 0)
-b.BackgroundColor3 = Color3.fromRGB(50, 170, 80)
-b.Text = "Speed ON"
-b.TextColor3 = Color3.new(1, 1, 1)
-b.Font = Enum.Font.GothamBold
-b.Parent = f
-Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-
-b.MouseButton1Click:Connect(function()
-	enabled = not enabled
-	b.Text = enabled and "Speed ON" or "Speed OFF"
-	b.BackgroundColor3 = enabled and Color3.fromRGB(50, 170, 80) or Color3.fromRGB(180, 50, 50)
-end)
-
-RunService.Heartbeat:Connect(function()
-	if not enabled then return end
-	local char = LocalPlayer.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if hum and hum.WalkSpeed ~= SPEED then
-		hum.WalkSpeed = SPEED
-	end
-end)
-print("Speed + GUI ready")
-]=]
-		else
-			return [=[
--- Speed (No GUI)
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local LocalPlayer = Players.LocalPlayer
-local SPEED = 32
-
-RunService.Heartbeat:Connect(function()
-	local char = LocalPlayer.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if hum and hum.WalkSpeed ~= SPEED then
-		hum.WalkSpeed = SPEED
-	end
-end)
-print("Speed ready")
-]=]
+			local toggleLogic = [[
+	speedEnabled = not speedEnabled
+	Btn.Text = speedEnabled and "ENABLED" or "DISABLED"
+	Btn.BackgroundColor3 = speedEnabled and Color3.fromRGB(48, 165, 85) or Color3.fromRGB(180, 55, 55)
+]]
+			table.insert(blocks, PatternLibrary.toggleGui("SpeedCtrlGui", "Speed", true, toggleLogic))
 		end
-	elseif feature == "stamina" then
-		return [=[
--- Stamina / Value Monitor (Inspects client-visible stamina values/attributes)
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local LocalPlayer = Players.LocalPlayer
-
-local function findStaminaTargets()
-	local targets = {}
-	local roots = { LocalPlayer, LocalPlayer.Character, LocalPlayer:FindFirstChild("PlayerGui") }
-	for _, root in ipairs(roots) do
-		if root then
-			for _, obj in ipairs(root:GetDescendants()) do
-				if obj:IsA("NumberValue") or obj:IsA("IntValue") then
-					if string.find(string.lower(obj.Name), "stamina", 1, true) or string.find(string.lower(obj.Name), "energy", 1, true) then
-						table.insert(targets, obj)
-					end
-				end
-			end
-		end
-	end
-	return targets
-end
-
-local lastReport = 0
-RunService.Heartbeat:Connect(function()
-	if os.clock() - lastReport < 2 then return end
-	lastReport = os.clock()
-	local targets = findStaminaTargets()
-	for _, t in ipairs(targets) do
-		print("[Stamina Monitor]", t:GetFullName(), "=", tostring(t.Value))
-	end
-end)
-print("Stamina monitor active (client-authoritative values only)")
-]=]
-	elseif feature == "esp" then
-		return [=[
--- Player Highlight ESP (Authorized Testing)
-local Players = game:GetService("Players")
-local LocalPlayer = Players.LocalPlayer
-
-local Highlights = {}
-
-local function applyHighlight(player)
-	if player == LocalPlayer or Highlights[player] then return end
-	local function onChar(char)
-		if Highlights[player] then
-			Highlights[player]:Destroy()
-			Highlights[player] = nil
-		end
-		local hl = Instance.new("Highlight")
-		hl.Name = "TestESP"
-		hl.Adornee = char
-		hl.FillColor = Color3.fromRGB(255, 80, 80)
-		hl.OutlineColor = Color3.fromRGB(255, 255, 255)
-		hl.FillTransparency = 0.5
-		hl.OutlineTransparency = 0
-		hl.Parent = char
-		Highlights[player] = hl
-	end
-	if player.Character then
-		onChar(player.Character)
-	end
-	player.CharacterAdded:Connect(onChar)
-end
-
-for _, plr in ipairs(Players:GetPlayers()) do
-	applyHighlight(plr)
-end
-Players.PlayerAdded:Connect(applyHighlight)
-Players.PlayerRemoving:Connect(function(plr)
-	if Highlights[plr] then
-		Highlights[plr]:Destroy()
-		Highlights[plr] = nil
-	end
-end)
-print("Highlight ESP active")
-]=]
-	elseif feature == "fly" then
-		return [=[
--- Character Flight Controller (Authorized Testing)
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
-local LocalPlayer = Players.LocalPlayer
-local Camera = workspace.CurrentCamera
-
-local flying = false
-local speed = 50
-local bv, bg
-
-local function setFly(state)
-	flying = state
-	local char = LocalPlayer.Character
-	local root = char and char:FindFirstChild("HumanoidRootPart")
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if not root or not hum then return end
-
-	if flying then
-		hum.PlatformStand = true
-		bv = Instance.new("BodyVelocity")
-		bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
-		bv.Velocity = Vector3.zero
-		bv.Parent = root
-
-		bg = Instance.new("BodyGyro")
-		bg.MaxTorque = Vector3.new(1e5, 1e5, 1e5)
-		bg.P = 1e4
-		bg.CFrame = Camera.CFrame
-		bg.Parent = root
+	elseif feature == "remote_test" then
+		table.insert(blocks, PatternLibrary.header("RemoteDispatch Test Harness", findings))
+		table.insert(blocks, PatternLibrary.dispatchTestHarness(findings, withGUI))
 	else
-		hum.PlatformStand = false
-		if bv then bv:Destroy(); bv = nil end
-		if bg then bg:Destroy(); bg = nil end
+		table.insert(blocks, PatternLibrary.header("Custom Studio Investigation", findings))
+		table.insert(blocks, [[
+print("Running Studio investigation on PlaceId:", game.PlaceId)
+for _, d in ipairs(ReplicatedStorage:GetDescendants()) do
+	if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") then
+		print("[Remote]", d.ClassName, d:GetFullName())
 	end
 end
-
-UserInputService.InputBegan:Connect(function(input, gpe)
-	if gpe then return end
-	if input.KeyCode == Enum.KeyCode.F then
-		setFly(not flying)
-		print("Fly:", flying and "ON" or "OFF")
+]])
 	end
-end)
 
-RunService.RenderStepped:Connect(function()
-	if not flying or not bv or not bg then return end
-	local moveDir = Vector3.zero
-	if UserInputService:IsKeyDown(Enum.KeyCode.W) then moveDir += Camera.CFrame.LookVector end
-	if UserInputService:IsKeyDown(Enum.KeyCode.S) then moveDir -= Camera.CFrame.LookVector end
-	if UserInputService:IsKeyDown(Enum.KeyCode.D) then moveDir += Camera.CFrame.RightVector end
-	if UserInputService:IsKeyDown(Enum.KeyCode.A) then moveDir -= Camera.CFrame.RightVector end
-	if UserInputService:IsKeyDown(Enum.KeyCode.Space) then moveDir += Vector3.yAxis end
-	if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then moveDir -= Vector3.yAxis end
-
-	bv.Velocity = moveDir.Magnitude > 0 and (moveDir.Unit * speed) or Vector3.zero
-	bg.CFrame = Camera.CFrame
-end)
-print("Fly loaded | Toggle: F")
-]=]
-	elseif feature == "noclip" then
-		return [=[
--- Character Noclip Loop (Authorized Testing)
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local LocalPlayer = Players.LocalPlayer
-
-local enabled = true
-local savedCollisions = {}
-
-RunService.Stepped:Connect(function()
-	if not enabled then return end
-	local char = LocalPlayer.Character
-	if not char then return end
-	for _, part in ipairs(char:GetDescendants()) do
-		if part:IsA("BasePart") then
-			if savedCollisions[part] == nil then
-				savedCollisions[part] = part.CanCollide
-			end
-			part.CanCollide = false
-		end
-	end
-end)
-
-LocalPlayer.CharacterAdded:Connect(function()
-	table.clear(savedCollisions)
-end)
-print("Noclip active")
-]=]
-	else
-		return [=[
--- Custom Investigation Scaffold
-local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local LocalPlayer = Players.LocalPlayer
-
-print("PlaceId:", game.PlaceId, "| Player:", LocalPlayer.Name)
-for _, desc in ipairs(ReplicatedStorage:GetDescendants()) do
-	if desc:IsA("RemoteEvent") or desc:IsA("RemoteFunction") then
-		print("[Remote]", desc.ClassName, desc:GetFullName())
-	end
-end
-]=]
-	end
+	return table.concat(blocks, "\n\n")
 end
 
-getgenv().__GameAnalysisCore = {
+_G.__GameAnalysisPart1 = {
 	Players = Players,
 	UserInputService = UserInputService,
 	RunService = RunService,
 	ReplicatedStorage = ReplicatedStorage,
 	LocalPlayer = LocalPlayer,
 	PlayerGui = PlayerGui,
-	GuiParent = GuiParent,
 	TOGGLE_KEY = TOGGLE_KEY,
 	GUI_NAME = GUI_NAME,
 	GameInfo = GameInfo,
 	Pending = Pending,
-	SpyState = SpyState,
-	cycleMethodFilter = cycleMethodFilter,
-	getFilteredLogs = getFilteredLogs,
+	RemoteDispatch = RemoteDispatch,
+	runPresetTestCase = runPresetTestCase,
+	getFilteredDispatchLogs = getFilteredDispatchLogs,
 	investigate = investigate,
 	buildSnippet = buildSnippet
 }
 
 print("Game Analysis AI Part 1 loaded")
 --[[
-	Adaptive Game Analysis AI (Remote Spy + Filters Edition) - PART 2 OF 2
+	Adaptive Game Analysis AI (Studio RemoteDispatch + Test Runner) - PART 2 OF 2
 	Run after Part 1 has completed.
 ]]
 
-getgenv = typeof(getgenv) == "function" and getgenv or function()
-	return _G
-end
-
-local Core = getgenv().__GameAnalysisCore
-if not Core then
+local Part1 = _G.__GameAnalysisPart1
+if not Part1 then
 	warn("Game Analysis AI Part 1 must run before Part 2.")
 	return
 end
 
-local Players = Core.Players
-local UserInputService = Core.UserInputService
-local ReplicatedStorage = Core.ReplicatedStorage
-local PlayerGui = Core.PlayerGui
-local GuiParent = Core.GuiParent
-local TOGGLE_KEY = Core.TOGGLE_KEY
-local GUI_NAME = Core.GUI_NAME
-local GameInfo = Core.GameInfo
-local Pending = Core.Pending
-local SpyState = Core.SpyState
-local cycleMethodFilter = Core.cycleMethodFilter
-local getFilteredLogs = Core.getFilteredLogs
-local investigate = Core.investigate
-local buildSnippet = Core.buildSnippet
+local Players = Part1.Players
+local UserInputService = Part1.UserInputService
+local ReplicatedStorage = Part1.ReplicatedStorage
+local PlayerGui = Part1.PlayerGui
+local TOGGLE_KEY = Part1.TOGGLE_KEY
+local GUI_NAME = Part1.GUI_NAME
+local GameInfo = Part1.GameInfo
+local Pending = Part1.Pending
+local RemoteDispatch = Part1.RemoteDispatch
+local runPresetTestCase = Part1.runPresetTestCase
+local getFilteredDispatchLogs = Part1.getFilteredDispatchLogs
+local investigate = Part1.investigate
+local buildSnippet = Part1.buildSnippet
 
 --==================================================
 --  GUI SHELL
@@ -895,7 +678,7 @@ ScreenGui.Name = GUI_NAME
 ScreenGui.ResetOnSpawn = false
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 ScreenGui.IgnoreGuiInset = true
-ScreenGui.Parent = GuiParent
+ScreenGui.Parent = PlayerGui
 
 local Main = Instance.new("Frame")
 Main.Size = UDim2.new(0.96, 0, 0.88, 0)
@@ -950,7 +733,7 @@ TabLayout.FillDirection = Enum.FillDirection.Horizontal
 TabLayout.Padding = UDim.new(0, 4)
 TabLayout.Parent = TabFrame
 
-local Tabs = { "Explorer", "Scripts", "Remotes", "Remote Spy", "Properties", "AI Chat", "Console" }
+local Tabs = { "Explorer", "Scripts", "Remotes", "Dispatch Spy", "Properties", "AI Chat", "Console" }
 local TabButtons = {}
 local CurrentTab = "AI Chat"
 
@@ -1016,11 +799,12 @@ local function CreateButton(text, parent, callback)
 end
 
 local SelectedInstance = nil
+local LastTestStatus = "Select a RemoteEvent below, then fire a preset payload."
 local RefreshContent
 
 local function CreateTabButton(name)
 	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.new(0, 104, 1, -6)
+	btn.Size = UDim2.new(0, 108, 1, -6)
 	btn.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
 	btn.Text = name
 	btn.TextColor3 = Color3.fromRGB(200, 200, 215)
@@ -1052,15 +836,11 @@ local function CopyToClipboard(text)
 		local ok = pcall(setclipboard, text)
 		if ok then return true end
 	end
-	if typeof(toclipboard) == "function" then
-		local ok = pcall(toclipboard, text)
-		if ok then return true end
-	end
 	return false
 end
 
 --==================================================
---  EXPLORER / SCRIPTS / REMOTES / REMOTE SPY / PROPERTIES
+--  TAB RENDERERS
 --==================================================
 local EXPLORER_MAX_DEPTH = 4
 local EXPLORER_MAX_NODES = 350
@@ -1126,7 +906,73 @@ local function RefreshScripts(sf)
 	end
 end
 
-local function RefreshRemotes(sf)
+local function RefreshRemotes()
+	local isSelectedRemote = SelectedInstance and SelectedInstance.Parent and SelectedInstance:IsA("RemoteEvent")
+	local targetName = isSelectedRemote and SelectedInstance:GetFullName() or "(none selected)"
+
+	local runnerPanel = Instance.new("Frame")
+	runnerPanel.Size = UDim2.new(1, 0, 0, 108)
+	runnerPanel.BackgroundColor3 = Color3.fromRGB(25, 25, 33)
+	runnerPanel.BorderSizePixel = 0
+	runnerPanel.Parent = Content
+	Instance.new("UICorner", runnerPanel).CornerRadius = UDim.new(0, 8)
+
+	CreateLabel("Target RemoteEvent: " .. targetName, runnerPanel, 20).Position = UDim2.new(0, 8, 0, 4)
+	CreateLabel("Status: " .. LastTestStatus, runnerPanel, 18).Position = UDim2.new(0, 8, 0, 24)
+
+	local row1 = Instance.new("Frame")
+	row1.Size = UDim2.new(1, -16, 0, 28)
+	row1.Position = UDim2.new(0, 8, 0, 46)
+	row1.BackgroundTransparency = 1
+	row1.Parent = runnerPanel
+
+	local row2 = Instance.new("Frame")
+	row2.Size = UDim2.new(1, -16, 0, 28)
+	row2.Position = UDim2.new(0, 8, 0, 76)
+	row2.BackgroundTransparency = 1
+	row2.Parent = runnerPanel
+
+	local function addPresetBtn(parent, text, bgColor, presetKey)
+		local b = Instance.new("TextButton")
+		b.Size = UDim2.new(0.49, 0, 1, 0)
+		b.BackgroundColor3 = bgColor
+		b.Text = text
+		b.TextColor3 = Color3.new(1, 1, 1)
+		b.Font = Enum.Font.GothamBold
+		b.TextSize = 11
+		b.BorderSizePixel = 0
+		b.Parent = parent
+		Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+		b.MouseButton1Click:Connect(function()
+			local _, detail = runPresetTestCase(SelectedInstance, presetKey)
+			LastTestStatus = tostring(detail)
+			RefreshContent()
+		end)
+		return b
+	end
+
+	local passBtn = addPresetBtn(row1, "Fire PASS Baseline", Color3.fromRGB(45, 155, 80), "pass_valid")
+	local boundsBtn = addPresetBtn(row1, "Fire REJECT Bounds", Color3.fromRGB(185, 65, 65), "reject_bounds")
+	boundsBtn.Position = UDim2.new(0.51, 0, 0, 0)
+
+	local typeBtn = addPresetBtn(row2, "Fire REJECT Type", Color3.fromRGB(165, 60, 110), "reject_type")
+	local nanBtn = addPresetBtn(row2, "Fire REJECT NaN", Color3.fromRGB(150, 85, 45), "reject_nan")
+	nanBtn.Position = UDim2.new(0.51, 0, 0, 0)
+
+	if not isSelectedRemote then
+		passBtn.BackgroundColor3 = Color3.fromRGB(65, 65, 78)
+		boundsBtn.BackgroundColor3 = Color3.fromRGB(65, 65, 78)
+		typeBtn.BackgroundColor3 = Color3.fromRGB(65, 65, 78)
+		nanBtn.BackgroundColor3 = Color3.fromRGB(65, 65, 78)
+	end
+
+	local listHolder = Instance.new("Frame")
+	listHolder.Size = UDim2.new(1, 0, 1, -114)
+	listHolder.Position = UDim2.new(0, 0, 0, 114)
+	listHolder.BackgroundTransparency = 1
+	listHolder.Parent = Content
+
+	local sf = CreateScrollingFrame(listHolder)
 	local list = {}
 	for _, obj in ipairs(game:GetDescendants()) do
 		if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") or obj:IsA("BindableEvent") or obj:IsA("BindableFunction") then
@@ -1137,14 +983,17 @@ local function RefreshRemotes(sf)
 		return a:GetFullName() < b:GetFullName()
 	end)
 	for _, rem in ipairs(list) do
-		CreateButton(rem.ClassName .. " -> " .. rem:GetFullName(), sf, function()
+		local prefix = (SelectedInstance == rem) and "[SELECTED] " or ""
+		CreateButton(prefix .. rem.ClassName .. " -> " .. rem:GetFullName(), sf, function()
 			SelectedInstance = rem
+			LastTestStatus = "Selected " .. rem:GetFullName()
+			RefreshContent()
 		end)
 	end
 end
 
-local function RefreshRemoteSpy()
-	local filtered = getFilteredLogs()
+local function RefreshDispatchSpy()
+	local filtered = getFilteredDispatchLogs()
 
 	local header = Instance.new("Frame")
 	header.Size = UDim2.new(1, 0, 0, 104)
@@ -1154,13 +1003,7 @@ local function RefreshRemoteSpy()
 	Instance.new("UICorner", header).CornerRadius = UDim.new(0, 8)
 
 	CreateLabel(
-		string.format(
-			"Spy: %s  |  Showing: %d / %d  |  Method: %s",
-			SpyState.StatusText,
-			#filtered,
-			#SpyState.Logs,
-			SpyState.MethodFilter
-		),
+		string.format("RemoteDispatch  |  Showing: %d / %d", #filtered, #RemoteDispatch.Logs),
 		header,
 		20
 	).Position = UDim2.new(0, 8, 0, 4)
@@ -1171,28 +1014,14 @@ local function RefreshRemoteSpy()
 	filterRow.BackgroundTransparency = 1
 	filterRow.Parent = header
 
-	local methodBtn = Instance.new("TextButton")
-	methodBtn.Size = UDim2.new(0, 138, 1, 0)
-	methodBtn.Position = UDim2.new(0, 0, 0, 0)
-	methodBtn.BackgroundColor3 = (SpyState.MethodFilter == "FireServer" and Color3.fromRGB(65, 130, 215))
-		or (SpyState.MethodFilter == "InvokeServer" and Color3.fromRGB(130, 85, 200))
-		or Color3.fromRGB(45, 50, 65)
-	methodBtn.Text = "Method: " .. SpyState.MethodFilter
-	methodBtn.TextColor3 = Color3.new(1, 1, 1)
-	methodBtn.Font = Enum.Font.GothamBold
-	methodBtn.TextSize = 12
-	methodBtn.BorderSizePixel = 0
-	methodBtn.Parent = filterRow
-	Instance.new("UICorner", methodBtn).CornerRadius = UDim.new(0, 6)
-
 	local searchBox = Instance.new("TextBox")
-	searchBox.Size = UDim2.new(1, -214, 1, 0)
-	searchBox.Position = UDim2.new(0, 144, 0, 0)
+	searchBox.Size = UDim2.new(1, -74, 1, 0)
+	searchBox.Position = UDim2.new(0, 0, 0, 0)
 	searchBox.BackgroundColor3 = Color3.fromRGB(15, 15, 21)
 	searchBox.TextColor3 = Color3.fromRGB(230, 230, 240)
 	searchBox.PlaceholderText = "Filter remote name or arg..."
 	searchBox.PlaceholderColor3 = Color3.fromRGB(115, 115, 135)
-	searchBox.Text = SpyState.FilterText
+	searchBox.Text = RemoteDispatch.FilterText
 	searchBox.TextSize = 12
 	searchBox.Font = Enum.Font.Code
 	searchBox.TextXAlignment = Enum.TextXAlignment.Left
@@ -1200,31 +1029,25 @@ local function RefreshRemoteSpy()
 	searchBox.Parent = filterRow
 	Instance.new("UICorner", searchBox).CornerRadius = UDim.new(0, 6)
 
-	local clearFilterBtn = Instance.new("TextButton")
-	clearFilterBtn.Size = UDim2.new(0, 64, 1, 0)
-	clearFilterBtn.Position = UDim2.new(1, -64, 0, 0)
-	clearFilterBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 76)
-	clearFilterBtn.Text = "Reset"
-	clearFilterBtn.TextColor3 = Color3.new(1, 1, 1)
-	clearFilterBtn.Font = Enum.Font.GothamBold
-	clearFilterBtn.TextSize = 12
-	clearFilterBtn.BorderSizePixel = 0
-	clearFilterBtn.Parent = filterRow
-	Instance.new("UICorner", clearFilterBtn).CornerRadius = UDim.new(0, 6)
-
-	methodBtn.MouseButton1Click:Connect(function()
-		cycleMethodFilter()
-		RefreshContent()
-	end)
+	local resetBtn = Instance.new("TextButton")
+	resetBtn.Size = UDim2.new(0, 68, 1, 0)
+	resetBtn.Position = UDim2.new(1, -68, 0, 0)
+	resetBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 76)
+	resetBtn.Text = "Reset"
+	resetBtn.TextColor3 = Color3.new(1, 1, 1)
+	resetBtn.Font = Enum.Font.GothamBold
+	resetBtn.TextSize = 12
+	resetBtn.BorderSizePixel = 0
+	resetBtn.Parent = filterRow
+	Instance.new("UICorner", resetBtn).CornerRadius = UDim.new(0, 6)
 
 	searchBox.FocusLost:Connect(function()
-		SpyState.FilterText = searchBox.Text
+		RemoteDispatch.FilterText = searchBox.Text
 		RefreshContent()
 	end)
 
-	clearFilterBtn.MouseButton1Click:Connect(function()
-		SpyState.FilterText = ""
-		SpyState.MethodFilter = "ALL"
+	resetBtn.MouseButton1Click:Connect(function()
+		RemoteDispatch.FilterText = ""
 		RefreshContent()
 	end)
 
@@ -1241,7 +1064,7 @@ local function RefreshRemoteSpy()
 
 	local function makeSmallBtn(labelText, bgColor, cb)
 		local b = Instance.new("TextButton")
-		b.Size = UDim2.new(0, 110, 1, 0)
+		b.Size = UDim2.new(0, 116, 1, 0)
 		b.BackgroundColor3 = bgColor
 		b.Text = labelText
 		b.TextColor3 = Color3.new(1, 1, 1)
@@ -1254,29 +1077,18 @@ local function RefreshRemoteSpy()
 		return b
 	end
 
-	makeSmallBtn(SpyState.Paused and "Resume" or "Pause", SpyState.Paused and Color3.fromRGB(50, 165, 80) or Color3.fromRGB(170, 120, 35), function()
-		SpyState.Paused = not SpyState.Paused
-		RefreshContent()
-	end)
-
 	makeSmallBtn("Apply Filter", Color3.fromRGB(55, 110, 210), function()
-		SpyState.FilterText = searchBox.Text
+		RemoteDispatch.FilterText = searchBox.Text
 		RefreshContent()
 	end)
 
-	makeSmallBtn("Copy Logs", Color3.fromRGB(45, 95, 165), function()
-		local activeSet = getFilteredLogs()
-		if #activeSet > 0 then
-			local texts = {}
-			for _, item in ipairs(activeSet) do
-				table.insert(texts, item.Text)
-			end
-			CopyToClipboard(table.concat(texts, "\n\n"))
-		end
+	makeSmallBtn("Clear Overrides", Color3.fromRGB(165, 115, 35), function()
+		RemoteDispatch.clearOverrides()
+		RefreshContent()
 	end)
 
 	makeSmallBtn("Clear Logs", Color3.fromRGB(175, 55, 55), function()
-		table.clear(SpyState.Logs)
+		table.clear(RemoteDispatch.Logs)
 		RefreshContent()
 	end)
 
@@ -1288,7 +1100,7 @@ local function RefreshRemoteSpy()
 
 	local sf = CreateScrollingFrame(logHolder)
 	if #filtered == 0 then
-		CreateLabel("No matching FireServer or InvokeServer calls. Adjust the method/text filter or trigger a test action.", sf)
+		CreateLabel("No RemoteDispatch calls captured yet. Select a RemoteEvent in Remotes and fire a preset test case.", sf)
 		return
 	end
 
@@ -1409,43 +1221,35 @@ local function GenerateFromMessage(msg)
 			end
 		else
 			add("No strongly matching attributes, values, or remotes found for the keywords in your request.")
-			add("I can still create a general implementation.")
 		end
 
 		add("")
 
 		if string.find(lowerMsg, "silent aim", 1, true) or string.find(lowerMsg, "silentaim", 1, true) or (string.find(lowerMsg, "aim", 1, true) and string.find(lowerMsg, "fov", 1, true)) then
 			Pending.Feature = "silentaim"
-			add("Aim assist + FOV requested.")
+			add("FOV & target finder requested.")
 			add("Reply: with gui   or   no gui")
 			return table.concat(lines, "\n")
 		elseif string.find(lowerMsg, "speed", 1, true) or string.find(lowerMsg, "walkspeed", 1, true) then
 			Pending.Feature = "speed"
-			add("Speed modification requested.")
+			add("Speed test requested.")
 			add("Reply: with gui   or   no gui")
 			return table.concat(lines, "\n")
-		elseif string.find(lowerMsg, "stamina", 1, true) or string.find(lowerMsg, "energy", 1, true) or string.find(lowerMsg, "fatigue", 1, true) then
-			Pending.Feature = "stamina"
-			Pending.WithGUI = false
-		elseif string.find(lowerMsg, "esp", 1, true) or string.find(lowerMsg, "highlight", 1, true) then
-			Pending.Feature = "esp"
-			Pending.WithGUI = false
-		elseif string.find(lowerMsg, "fly", 1, true) then
-			Pending.Feature = "fly"
-			Pending.WithGUI = false
-		elseif string.find(lowerMsg, "noclip", 1, true) then
-			Pending.Feature = "noclip"
-			Pending.WithGUI = false
+		elseif string.find(lowerMsg, "remote", 1, true) or string.find(lowerMsg, "dispatch", 1, true) or string.find(lowerMsg, "override", 1, true) then
+			Pending.Feature = "remote_test"
+			add("RemoteDispatch harness requested.")
+			add("Reply: with gui   or   no gui")
+			return table.concat(lines, "\n")
 		else
 			Pending.Feature = "custom"
 			Pending.WithGUI = false
-			add("Custom request detected — generating an investigation scaffold.")
+			add("Custom request detected — generating Studio investigation snippet.")
 		end
 	end
 
 	if Pending.Feature and Pending.WithGUI ~= nil then
-		code = buildSnippet(Pending.Feature, Pending.WithGUI)
-		add(string.upper(Pending.Feature) .. " script generated.")
+		code = buildSnippet(Pending.Feature, Pending.WithGUI, Pending.Findings)
+		add(string.upper(Pending.Feature) .. " snippet generated.")
 
 		Pending.Feature = nil
 		Pending.WithGUI = nil
@@ -1461,7 +1265,7 @@ local function GenerateFromMessage(msg)
 			add("Script copied to clipboard.")
 		else
 			add("")
-			add("(Printed to console)")
+			add("(Printed to Studio Output)")
 		end
 	end
 
@@ -1596,8 +1400,11 @@ RefreshContent = function()
 		return
 	end
 	ClearContent()
-	if CurrentTab == "Remote Spy" then
-		RefreshRemoteSpy()
+	if CurrentTab == "Remotes" then
+		RefreshRemotes()
+		return
+	elseif CurrentTab == "Dispatch Spy" then
+		RefreshDispatchSpy()
 		return
 	end
 	local sf = CreateScrollingFrame()
@@ -1608,8 +1415,6 @@ RefreshContent = function()
 		end
 	elseif CurrentTab == "Scripts" then
 		RefreshScripts(sf)
-	elseif CurrentTab == "Remotes" then
-		RefreshRemotes(sf)
 	elseif CurrentTab == "Properties" then
 		RefreshProperties(sf)
 	elseif CurrentTab == "Console" then
@@ -1617,7 +1422,7 @@ RefreshContent = function()
 	end
 end
 
-AddChat("ai", "Analysis AI ready.\nI will investigate the actual game before creating anything.\n\nExample: silent aim fov")
+AddChat("ai", "Studio Analysis AI ready.\nSelect a RemoteEvent in Remotes to fire PASS/REJECT test cases, or ask me to investigate.")
 RefreshContent()
 
 CloseBtn.MouseButton1Click:Connect(function()
@@ -1631,4 +1436,4 @@ UserInputService.InputBegan:Connect(function(input, gpe)
 	end
 end)
 
-print("Game Analysis AI Part 2 loaded | RightShift to toggle")
+print("Game Analysis AI (Part 2 + Test Runner) loaded | RightShift to toggle")
