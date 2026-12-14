@@ -1,0 +1,1634 @@
+--[[
+	Adaptive Game Analysis AI (Remote Spy + Filters Edition) - PART 1 OF 2
+	Run Part 1 first, then run Part 2 immediately after.
+]]
+
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local MarketplaceService = game:GetService("MarketplaceService")
+
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+local TOGGLE_KEY = Enum.KeyCode.RightShift
+local GUI_NAME = "GameAnalysisAI"
+
+local function getSafeGuiParent()
+	if typeof(gethui) == "function" then
+		local ok, hui = pcall(gethui)
+		if ok and typeof(hui) == "Instance" then
+			return hui
+		end
+	end
+	local okCore, coreGui = pcall(function()
+		return game:GetService("CoreGui")
+	end)
+	if okCore and coreGui then
+		local testOk = pcall(function()
+			local probe = Instance.new("Folder")
+			probe.Name = "__GuiProbe"
+			probe.Parent = coreGui
+			probe:Destroy()
+		end)
+		if testOk then
+			return coreGui
+		end
+	end
+	return PlayerGui
+end
+
+local GuiParent = getSafeGuiParent()
+
+local function cleanupExistingGui()
+	for _, parent in ipairs({ GuiParent, PlayerGui }) do
+		if parent then
+			local existing = parent:FindFirstChild(GUI_NAME)
+			if existing then
+				existing:Destroy()
+			end
+		end
+	end
+end
+
+cleanupExistingGui()
+
+--==================================================
+--  GAME IDENTITY
+--==================================================
+local GameInfo = {
+	PlaceId = game.PlaceId,
+	Name = game.Name,
+	Creator = "Unknown"
+}
+
+task.spawn(function()
+	local ok, info = pcall(function()
+		return MarketplaceService:GetProductInfo(game.PlaceId)
+	end)
+	if ok and info then
+		GameInfo.Name = info.Name or game.Name
+		GameInfo.Creator = (info.Creator and info.Creator.Name) or "Unknown"
+	end
+end)
+
+--==================================================
+--  PENDING STATE
+--==================================================
+local Pending = {
+	Feature = nil, -- "silentaim", "speed", "stamina", "esp", "fly", "noclip", "custom"
+	WithGUI = nil, -- true / false / nil
+	OriginalRequest = "",
+	Findings = nil
+}
+
+--==================================================
+--  LIVE REMOTE SPY ENGINE
+--==================================================
+local METHOD_CYCLE = { "ALL", "FireServer", "InvokeServer" }
+
+local SpyState = {
+	Logs = {}, -- { Method = "FireServer"|"InvokeServer", Text = string }
+	Paused = false,
+	MaxLogs = 150,
+	HookInstalled = false,
+	StatusText = "Initializing...",
+	FilterText = "",
+	MethodFilter = "ALL" -- "ALL" | "FireServer" | "InvokeServer"
+}
+
+local function cycleMethodFilter()
+	local idx = table.find(METHOD_CYCLE, SpyState.MethodFilter) or 1
+	local nextIdx = (idx % #METHOD_CYCLE) + 1
+	SpyState.MethodFilter = METHOD_CYCLE[nextIdx]
+end
+
+local function matchesSpyFilter(logEntry)
+	if SpyState.MethodFilter ~= "ALL" and logEntry.Method ~= SpyState.MethodFilter then
+		return false
+	end
+	local query = string.lower(SpyState.FilterText or "")
+	if query ~= "" then
+		local haystack = string.lower(logEntry.Text or "")
+		if not string.find(haystack, query, 1, true) then
+			return false
+		end
+	end
+	return true
+end
+
+local function getFilteredLogs()
+	local out = {}
+	for _, entry in ipairs(SpyState.Logs) do
+		if matchesSpyFilter(entry) then
+			table.insert(out, entry)
+		end
+	end
+	return out
+end
+
+local function formatArg(val, depth, visited)
+	depth = depth or 0
+	visited = visited or {}
+
+	local t = typeof(val)
+	if t == "string" then
+		if #val > 80 then
+			return string.format("%q...(%d)", string.sub(val, 1, 80), #val)
+		end
+		return string.format("%q", val)
+	elseif t == "number" or t == "boolean" or t == "nil" then
+		return tostring(val)
+	elseif t == "Instance" then
+		local okPath, fullName = pcall(function()
+			return val:GetFullName()
+		end)
+		return string.format("[%s: %s]", val.ClassName, okPath and fullName or val.Name)
+	elseif t == "Vector3" then
+		return string.format("Vector3(%.2f, %.2f, %.2f)", val.X, val.Y, val.Z)
+	elseif t == "Vector2" then
+		return string.format("Vector2(%.2f, %.2f)", val.X, val.Y)
+	elseif t == "CFrame" then
+		local p = val.Position
+		return string.format("CFrame(%.2f, %.2f, %.2f)", p.X, p.Y, p.Z)
+	elseif t == "Color3" then
+		return string.format("Color3(%d, %d, %d)", math.round(val.R * 255), math.round(val.G * 255), math.round(val.B * 255))
+	elseif t == "EnumItem" then
+		return tostring(val)
+	elseif t == "table" then
+		if depth >= 2 or visited[val] then
+			return "{...}"
+		end
+		visited[val] = true
+		local parts = {}
+		local count = 0
+		for k, v in pairs(val) do
+			count += 1
+			if count > 8 then
+				table.insert(parts, "...")
+				break
+			end
+			table.insert(parts, tostring(k) .. "=" .. formatArg(v, depth + 1, visited))
+		end
+		visited[val] = nil
+		return "{" .. table.concat(parts, ", ") .. "}"
+	end
+
+	return string.format("<%s>", t)
+end
+
+local function formatArgsList(argsTable, argCount)
+	if argCount == 0 then
+		return "(none)"
+	end
+	local items = {}
+	for i = 1, argCount do
+		local ok, formatted = pcall(formatArg, argsTable[i], 0, {})
+		items[i] = string.format("[%d] %s", i, ok and formatted or "<err>")
+	end
+	return table.concat(items, " | ")
+end
+
+local function recordRemoteCall(methodName, remoteObj, ...)
+	if SpyState.Paused then
+		return
+	end
+	local n = select("#", ...)
+	local packed = { ... }
+
+	local okPath, path = pcall(function()
+		return remoteObj:GetFullName()
+	end)
+	local argSummary = formatArgsList(packed, n)
+	local formattedText = string.format(
+		"%s  [%s] %s\n    Args (%d): %s",
+		os.date("%H:%M:%S"),
+		methodName,
+		okPath and path or tostring(remoteObj),
+		n,
+		argSummary
+	)
+
+	table.insert(SpyState.Logs, {
+		Method = methodName,
+		Text = formattedText
+	})
+	if #SpyState.Logs > SpyState.MaxLogs then
+		table.remove(SpyState.Logs, 1)
+	end
+end
+
+getgenv = typeof(getgenv) == "function" and getgenv or function()
+	return _G
+end
+
+getgenv().__GameAnalysisSpySink = recordRemoteCall
+
+local function installRemoteSpyHook()
+	if getgenv().__GameAnalysisSpyHooked then
+		SpyState.HookInstalled = true
+		SpyState.StatusText = "Active (__namecall hook attached)"
+		return
+	end
+
+	if typeof(hookmetamethod) == "function" and typeof(getnamecallmethod) == "function" then
+		local okHook, err = pcall(function()
+			local oldNamecall
+			oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+				local method = getnamecallmethod()
+				if (method == "FireServer" or method == "InvokeServer") and typeof(self) == "Instance" then
+					local isRemote = (method == "FireServer" and self:IsA("RemoteEvent"))
+						or (method == "InvokeServer" and self:IsA("RemoteFunction"))
+					if isRemote then
+						local sink = getgenv().__GameAnalysisSpySink
+						if typeof(sink) == "function" then
+							pcall(sink, method, self, ...)
+						end
+					end
+				end
+				return oldNamecall(self, ...)
+			end))
+			getgenv().__GameAnalysisSpyHooked = true
+		end)
+
+		if okHook then
+			SpyState.HookInstalled = true
+			SpyState.StatusText = "Active (__namecall hook attached)"
+		else
+			SpyState.HookInstalled = false
+			SpyState.StatusText = "Hook failed: " .. tostring(err)
+		end
+	else
+		SpyState.HookInstalled = false
+		SpyState.StatusText = "Standard LocalScript mode (hookmetamethod unavailable)"
+	end
+end
+
+installRemoteSpyHook()
+
+--==================================================
+--  DEEP INVESTIGATION ENGINE
+--==================================================
+local function investigate(keywords)
+	local findings = {
+		Attributes = {},
+		Values = {},
+		Remotes = {},
+		UI = {},
+		Other = {}
+	}
+
+	local lowerKeywords = {}
+	for _, kw in ipairs(keywords) do
+		local s = string.lower(tostring(kw or ""))
+		if #s > 0 then
+			table.insert(lowerKeywords, s)
+		end
+	end
+
+	local function match(name)
+		local lowerName = string.lower(tostring(name or ""))
+		for _, kw in ipairs(lowerKeywords) do
+			if string.find(lowerName, kw, 1, true) then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function scanObject(obj)
+		pcall(function()
+			for name, value in pairs(obj:GetAttributes()) do
+				if match(name) then
+					table.insert(findings.Attributes, {
+						Path = obj:GetFullName(),
+						Name = name,
+						Value = tostring(value),
+						Type = "Attribute"
+					})
+				end
+			end
+		end)
+
+		if obj:IsA("ValueBase") and match(obj.Name) then
+			local valStr = ""
+			pcall(function()
+				valStr = tostring(obj.Value)
+			end)
+			table.insert(findings.Values, {
+				Path = obj:GetFullName(),
+				Name = obj.Name,
+				Value = valStr,
+				Type = obj.ClassName
+			})
+		end
+
+		if obj:IsA("GuiObject") and match(obj.Name) then
+			table.insert(findings.UI, {
+				Path = obj:GetFullName(),
+				Name = obj.Name,
+				Type = obj.ClassName
+			})
+		end
+
+		if (obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") or obj:IsA("BindableEvent") or obj:IsA("BindableFunction")) and match(obj.Name) then
+			table.insert(findings.Remotes, {
+				Path = obj:GetFullName(),
+				Name = obj.Name,
+				Type = obj.ClassName
+			})
+		end
+	end
+
+	local roots = {
+		LocalPlayer,
+		LocalPlayer.Character,
+		workspace,
+		ReplicatedStorage,
+		PlayerGui,
+		game:GetService("StarterGui")
+	}
+
+	local seen = {}
+	for _, root in ipairs(roots) do
+		if root and not seen[root] then
+			seen[root] = true
+			pcall(scanObject, root)
+			local okDesc, descendants = pcall(function()
+				return root:GetDescendants()
+			end)
+			if okDesc and descendants then
+				for _, d in ipairs(descendants) do
+					if not seen[d] then
+						seen[d] = true
+						pcall(scanObject, d)
+					end
+				end
+			end
+		end
+	end
+
+	return findings
+end
+
+--==================================================
+--  SNIPPET GENERATORS
+--==================================================
+local function buildSnippet(feature, withGUI)
+	if feature == "silentaim" then
+		if withGUI then
+			return [=[
+-- Aim Assist + FOV with GUI (Authorized Testing)
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+local Mouse = LocalPlayer:GetMouse()
+
+local Settings = {
+	Enabled = false,
+	FOV = 130,
+	TeamCheck = true,
+	HitPart = "Head",
+	Smoothness = 0.16,
+	ShowFOV = true
+}
+
+local hasDrawing = typeof(Drawing) == "table" and typeof(Drawing.new) == "function"
+local FOVCircle
+if hasDrawing then
+	FOVCircle = Drawing.new("Circle")
+	FOVCircle.Thickness = 1
+	FOVCircle.NumSides = 64
+	FOVCircle.Radius = Settings.FOV
+	FOVCircle.Filled = false
+	FOVCircle.Color = Color3.fromRGB(255, 70, 70)
+	FOVCircle.Visible = false
+end
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "AimAssistGUI"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local Frame = Instance.new("Frame")
+Frame.Size = UDim2.new(0, 190, 0, 120)
+Frame.Position = UDim2.new(0, 15, 0.35, 0)
+Frame.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
+Frame.BorderSizePixel = 0
+Frame.Active = true
+Frame.Draggable = true
+Frame.Parent = ScreenGui
+Instance.new("UICorner", Frame).CornerRadius = UDim.new(0, 8)
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, 0, 0, 26)
+Title.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
+Title.Text = "Aim Assist"
+Title.TextColor3 = Color3.new(1, 1, 1)
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 14
+Title.Parent = Frame
+
+local Toggle = Instance.new("TextButton")
+Toggle.Size = UDim2.new(0.9, 0, 0, 34)
+Toggle.Position = UDim2.new(0.05, 0, 0, 40)
+Toggle.BackgroundColor3 = Color3.fromRGB(180, 50, 50)
+Toggle.Text = "OFF"
+Toggle.TextColor3 = Color3.new(1, 1, 1)
+Toggle.Font = Enum.Font.GothamBold
+Toggle.Parent = Frame
+Instance.new("UICorner", Toggle).CornerRadius = UDim.new(0, 6)
+
+Toggle.MouseButton1Click:Connect(function()
+	Settings.Enabled = not Settings.Enabled
+	Toggle.Text = Settings.Enabled and "ON" or "OFF"
+	Toggle.BackgroundColor3 = Settings.Enabled and Color3.fromRGB(50, 170, 80) or Color3.fromRGB(180, 50, 50)
+	if FOVCircle then
+		FOVCircle.Visible = Settings.Enabled and Settings.ShowFOV
+	end
+end)
+
+local function getClosest()
+	local closest, shortest = nil, Settings.FOV
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer and plr.Character then
+			local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+			if hum and hum.Health > 0 then
+				if Settings.TeamCheck and plr.Team and plr.Team == LocalPlayer.Team then
+					continue
+				end
+				local part = plr.Character:FindFirstChild(Settings.HitPart) or plr.Character:FindFirstChild("HumanoidRootPart")
+				if part then
+					local screen, onScreen = Camera:WorldToViewportPoint(part.Position)
+					if onScreen then
+						local mag = (Vector2.new(screen.X, screen.Y) - Vector2.new(Mouse.X, Mouse.Y)).Magnitude
+						if mag < shortest then
+							shortest = mag
+							closest = part
+						end
+					end
+				end
+			end
+		end
+	end
+	return closest
+end
+
+RunService.RenderStepped:Connect(function()
+	local mousePos = Vector2.new(Mouse.X, Mouse.Y)
+	if FOVCircle then
+		FOVCircle.Position = mousePos + Vector2.new(0, 36)
+		FOVCircle.Radius = Settings.FOV
+		FOVCircle.Visible = Settings.Enabled and Settings.ShowFOV
+	end
+	if not Settings.Enabled then return end
+	local target = getClosest()
+	if target then
+		local sp = Camera:WorldToViewportPoint(target.Position)
+		local delta = (Vector2.new(sp.X, sp.Y) - mousePos) * Settings.Smoothness
+		if typeof(mousemoverel) == "function" then
+			mousemoverel(delta.X, delta.Y)
+		end
+	end
+end)
+
+print("Aim Assist + GUI ready")
+]=]
+		else
+			return [=[
+-- Aim Assist + FOV (No GUI)
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+local Mouse = LocalPlayer:GetMouse()
+
+local Settings = {
+	Enabled = true,
+	FOV = 130,
+	TeamCheck = true,
+	HitPart = "Head",
+	Smoothness = 0.16,
+	ShowFOV = true,
+	ToggleKey = Enum.KeyCode.RightControl
+}
+
+local hasDrawing = typeof(Drawing) == "table" and typeof(Drawing.new) == "function"
+local FOVCircle
+if hasDrawing then
+	FOVCircle = Drawing.new("Circle")
+	FOVCircle.Thickness = 1
+	FOVCircle.NumSides = 64
+	FOVCircle.Radius = Settings.FOV
+	FOVCircle.Filled = false
+	FOVCircle.Color = Color3.fromRGB(255, 70, 70)
+	FOVCircle.Visible = true
+end
+
+local function getClosest()
+	local closest, shortest = nil, Settings.FOV
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer and plr.Character then
+			local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+			if hum and hum.Health > 0 then
+				if Settings.TeamCheck and plr.Team and plr.Team == LocalPlayer.Team then
+					continue
+				end
+				local part = plr.Character:FindFirstChild(Settings.HitPart) or plr.Character:FindFirstChild("HumanoidRootPart")
+				if part then
+					local screen, onScreen = Camera:WorldToViewportPoint(part.Position)
+					if onScreen then
+						local mag = (Vector2.new(screen.X, screen.Y) - Vector2.new(Mouse.X, Mouse.Y)).Magnitude
+						if mag < shortest then
+							shortest = mag
+							closest = part
+						end
+					end
+				end
+			end
+		end
+	end
+	return closest
+end
+
+RunService.RenderStepped:Connect(function()
+	local mousePos = Vector2.new(Mouse.X, Mouse.Y)
+	if FOVCircle then
+		FOVCircle.Position = mousePos + Vector2.new(0, 36)
+		FOVCircle.Radius = Settings.FOV
+		FOVCircle.Visible = Settings.Enabled and Settings.ShowFOV
+	end
+	if not Settings.Enabled then return end
+	local target = getClosest()
+	if target then
+		local sp = Camera:WorldToViewportPoint(target.Position)
+		local delta = (Vector2.new(sp.X, sp.Y) - mousePos) * Settings.Smoothness
+		if typeof(mousemoverel) == "function" then
+			mousemoverel(delta.X, delta.Y)
+		end
+	end
+end)
+
+UserInputService.InputBegan:Connect(function(input, gpe)
+	if gpe then return end
+	if input.KeyCode == Settings.ToggleKey then
+		Settings.Enabled = not Settings.Enabled
+		print("Aim Assist:", Settings.Enabled and "ON" or "OFF")
+	end
+end)
+
+print("Aim Assist loaded | Toggle: RightControl")
+]=]
+		end
+	elseif feature == "speed" then
+		if withGUI then
+			return [=[
+-- Speed with GUI
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
+local SPEED = 32
+local enabled = true
+
+local sg = Instance.new("ScreenGui")
+sg.Name = "SpeedGUI"
+sg.ResetOnSpawn = false
+sg.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local f = Instance.new("Frame")
+f.Size = UDim2.new(0, 150, 0, 70)
+f.Position = UDim2.new(0, 15, 0.3, 0)
+f.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
+f.Active = true
+f.Draggable = true
+f.Parent = sg
+Instance.new("UICorner", f).CornerRadius = UDim.new(0, 8)
+
+local b = Instance.new("TextButton")
+b.Size = UDim2.new(0.9, 0, 0, 34)
+b.Position = UDim2.new(0.05, 0, 0.25, 0)
+b.BackgroundColor3 = Color3.fromRGB(50, 170, 80)
+b.Text = "Speed ON"
+b.TextColor3 = Color3.new(1, 1, 1)
+b.Font = Enum.Font.GothamBold
+b.Parent = f
+Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+
+b.MouseButton1Click:Connect(function()
+	enabled = not enabled
+	b.Text = enabled and "Speed ON" or "Speed OFF"
+	b.BackgroundColor3 = enabled and Color3.fromRGB(50, 170, 80) or Color3.fromRGB(180, 50, 50)
+end)
+
+RunService.Heartbeat:Connect(function()
+	if not enabled then return end
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum and hum.WalkSpeed ~= SPEED then
+		hum.WalkSpeed = SPEED
+	end
+end)
+print("Speed + GUI ready")
+]=]
+		else
+			return [=[
+-- Speed (No GUI)
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
+local SPEED = 32
+
+RunService.Heartbeat:Connect(function()
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum and hum.WalkSpeed ~= SPEED then
+		hum.WalkSpeed = SPEED
+	end
+end)
+print("Speed ready")
+]=]
+		end
+	elseif feature == "stamina" then
+		return [=[
+-- Stamina / Value Monitor (Inspects client-visible stamina values/attributes)
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
+
+local function findStaminaTargets()
+	local targets = {}
+	local roots = { LocalPlayer, LocalPlayer.Character, LocalPlayer:FindFirstChild("PlayerGui") }
+	for _, root in ipairs(roots) do
+		if root then
+			for _, obj in ipairs(root:GetDescendants()) do
+				if obj:IsA("NumberValue") or obj:IsA("IntValue") then
+					if string.find(string.lower(obj.Name), "stamina", 1, true) or string.find(string.lower(obj.Name), "energy", 1, true) then
+						table.insert(targets, obj)
+					end
+				end
+			end
+		end
+	end
+	return targets
+end
+
+local lastReport = 0
+RunService.Heartbeat:Connect(function()
+	if os.clock() - lastReport < 2 then return end
+	lastReport = os.clock()
+	local targets = findStaminaTargets()
+	for _, t in ipairs(targets) do
+		print("[Stamina Monitor]", t:GetFullName(), "=", tostring(t.Value))
+	end
+end)
+print("Stamina monitor active (client-authoritative values only)")
+]=]
+	elseif feature == "esp" then
+		return [=[
+-- Player Highlight ESP (Authorized Testing)
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+
+local Highlights = {}
+
+local function applyHighlight(player)
+	if player == LocalPlayer or Highlights[player] then return end
+	local function onChar(char)
+		if Highlights[player] then
+			Highlights[player]:Destroy()
+			Highlights[player] = nil
+		end
+		local hl = Instance.new("Highlight")
+		hl.Name = "TestESP"
+		hl.Adornee = char
+		hl.FillColor = Color3.fromRGB(255, 80, 80)
+		hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+		hl.FillTransparency = 0.5
+		hl.OutlineTransparency = 0
+		hl.Parent = char
+		Highlights[player] = hl
+	end
+	if player.Character then
+		onChar(player.Character)
+	end
+	player.CharacterAdded:Connect(onChar)
+end
+
+for _, plr in ipairs(Players:GetPlayers()) do
+	applyHighlight(plr)
+end
+Players.PlayerAdded:Connect(applyHighlight)
+Players.PlayerRemoving:Connect(function(plr)
+	if Highlights[plr] then
+		Highlights[plr]:Destroy()
+		Highlights[plr] = nil
+	end
+end)
+print("Highlight ESP active")
+]=]
+	elseif feature == "fly" then
+		return [=[
+-- Character Flight Controller (Authorized Testing)
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+local flying = false
+local speed = 50
+local bv, bg
+
+local function setFly(state)
+	flying = state
+	local char = LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not root or not hum then return end
+
+	if flying then
+		hum.PlatformStand = true
+		bv = Instance.new("BodyVelocity")
+		bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+		bv.Velocity = Vector3.zero
+		bv.Parent = root
+
+		bg = Instance.new("BodyGyro")
+		bg.MaxTorque = Vector3.new(1e5, 1e5, 1e5)
+		bg.P = 1e4
+		bg.CFrame = Camera.CFrame
+		bg.Parent = root
+	else
+		hum.PlatformStand = false
+		if bv then bv:Destroy(); bv = nil end
+		if bg then bg:Destroy(); bg = nil end
+	end
+end
+
+UserInputService.InputBegan:Connect(function(input, gpe)
+	if gpe then return end
+	if input.KeyCode == Enum.KeyCode.F then
+		setFly(not flying)
+		print("Fly:", flying and "ON" or "OFF")
+	end
+end)
+
+RunService.RenderStepped:Connect(function()
+	if not flying or not bv or not bg then return end
+	local moveDir = Vector3.zero
+	if UserInputService:IsKeyDown(Enum.KeyCode.W) then moveDir += Camera.CFrame.LookVector end
+	if UserInputService:IsKeyDown(Enum.KeyCode.S) then moveDir -= Camera.CFrame.LookVector end
+	if UserInputService:IsKeyDown(Enum.KeyCode.D) then moveDir += Camera.CFrame.RightVector end
+	if UserInputService:IsKeyDown(Enum.KeyCode.A) then moveDir -= Camera.CFrame.RightVector end
+	if UserInputService:IsKeyDown(Enum.KeyCode.Space) then moveDir += Vector3.yAxis end
+	if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then moveDir -= Vector3.yAxis end
+
+	bv.Velocity = moveDir.Magnitude > 0 and (moveDir.Unit * speed) or Vector3.zero
+	bg.CFrame = Camera.CFrame
+end)
+print("Fly loaded | Toggle: F")
+]=]
+	elseif feature == "noclip" then
+		return [=[
+-- Character Noclip Loop (Authorized Testing)
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
+
+local enabled = true
+local savedCollisions = {}
+
+RunService.Stepped:Connect(function()
+	if not enabled then return end
+	local char = LocalPlayer.Character
+	if not char then return end
+	for _, part in ipairs(char:GetDescendants()) do
+		if part:IsA("BasePart") then
+			if savedCollisions[part] == nil then
+				savedCollisions[part] = part.CanCollide
+			end
+			part.CanCollide = false
+		end
+	end
+end)
+
+LocalPlayer.CharacterAdded:Connect(function()
+	table.clear(savedCollisions)
+end)
+print("Noclip active")
+]=]
+	else
+		return [=[
+-- Custom Investigation Scaffold
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local LocalPlayer = Players.LocalPlayer
+
+print("PlaceId:", game.PlaceId, "| Player:", LocalPlayer.Name)
+for _, desc in ipairs(ReplicatedStorage:GetDescendants()) do
+	if desc:IsA("RemoteEvent") or desc:IsA("RemoteFunction") then
+		print("[Remote]", desc.ClassName, desc:GetFullName())
+	end
+end
+]=]
+	end
+end
+
+getgenv().__GameAnalysisCore = {
+	Players = Players,
+	UserInputService = UserInputService,
+	RunService = RunService,
+	ReplicatedStorage = ReplicatedStorage,
+	LocalPlayer = LocalPlayer,
+	PlayerGui = PlayerGui,
+	GuiParent = GuiParent,
+	TOGGLE_KEY = TOGGLE_KEY,
+	GUI_NAME = GUI_NAME,
+	GameInfo = GameInfo,
+	Pending = Pending,
+	SpyState = SpyState,
+	cycleMethodFilter = cycleMethodFilter,
+	getFilteredLogs = getFilteredLogs,
+	investigate = investigate,
+	buildSnippet = buildSnippet
+}
+
+print("Game Analysis AI Part 1 loaded")
+--[[
+	Adaptive Game Analysis AI (Remote Spy + Filters Edition) - PART 2 OF 2
+	Run after Part 1 has completed.
+]]
+
+getgenv = typeof(getgenv) == "function" and getgenv or function()
+	return _G
+end
+
+local Core = getgenv().__GameAnalysisCore
+if not Core then
+	warn("Game Analysis AI Part 1 must run before Part 2.")
+	return
+end
+
+local Players = Core.Players
+local UserInputService = Core.UserInputService
+local ReplicatedStorage = Core.ReplicatedStorage
+local PlayerGui = Core.PlayerGui
+local GuiParent = Core.GuiParent
+local TOGGLE_KEY = Core.TOGGLE_KEY
+local GUI_NAME = Core.GUI_NAME
+local GameInfo = Core.GameInfo
+local Pending = Core.Pending
+local SpyState = Core.SpyState
+local cycleMethodFilter = Core.cycleMethodFilter
+local getFilteredLogs = Core.getFilteredLogs
+local investigate = Core.investigate
+local buildSnippet = Core.buildSnippet
+
+--==================================================
+--  GUI SHELL
+--==================================================
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = GUI_NAME
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.Parent = GuiParent
+
+local Main = Instance.new("Frame")
+Main.Size = UDim2.new(0.96, 0, 0.88, 0)
+Main.Position = UDim2.new(0.02, 0, 0.06, 0)
+Main.BackgroundColor3 = Color3.fromRGB(17, 17, 23)
+Main.BorderSizePixel = 0
+Main.Active = true
+Main.Draggable = true
+Main.Parent = ScreenGui
+Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 12)
+
+local TitleBar = Instance.new("Frame")
+TitleBar.Size = UDim2.new(1, 0, 0, 36)
+TitleBar.BackgroundColor3 = Color3.fromRGB(27, 27, 35)
+TitleBar.BorderSizePixel = 0
+TitleBar.Parent = Main
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, -50, 1, 0)
+Title.Position = UDim2.new(0, 12, 0, 0)
+Title.BackgroundTransparency = 1
+Title.Text = "Game Analysis AI"
+Title.TextColor3 = Color3.fromRGB(230, 230, 240)
+Title.TextSize = 15
+Title.Font = Enum.Font.GothamBold
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Parent = TitleBar
+
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size = UDim2.new(0, 32, 0, 32)
+CloseBtn.Position = UDim2.new(1, -36, 0, 2)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(190, 55, 55)
+CloseBtn.Text = "X"
+CloseBtn.TextColor3 = Color3.new(1, 1, 1)
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.TextSize = 16
+CloseBtn.Parent = TitleBar
+Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 6)
+
+local TabFrame = Instance.new("ScrollingFrame")
+TabFrame.Size = UDim2.new(1, 0, 0, 34)
+TabFrame.Position = UDim2.new(0, 0, 0, 36)
+TabFrame.BackgroundColor3 = Color3.fromRGB(22, 22, 30)
+TabFrame.BorderSizePixel = 0
+TabFrame.ScrollBarThickness = 3
+TabFrame.ScrollingDirection = Enum.ScrollingDirection.X
+TabFrame.AutomaticCanvasSize = Enum.AutomaticSize.X
+TabFrame.Parent = Main
+
+local TabLayout = Instance.new("UIListLayout")
+TabLayout.FillDirection = Enum.FillDirection.Horizontal
+TabLayout.Padding = UDim.new(0, 4)
+TabLayout.Parent = TabFrame
+
+local Tabs = { "Explorer", "Scripts", "Remotes", "Remote Spy", "Properties", "AI Chat", "Console" }
+local TabButtons = {}
+local CurrentTab = "AI Chat"
+
+local Content = Instance.new("Frame")
+Content.Size = UDim2.new(1, -12, 1, -80)
+Content.Position = UDim2.new(0, 6, 0, 74)
+Content.BackgroundTransparency = 1
+Content.Parent = Main
+
+--==================================================
+--  UI HELPERS
+--==================================================
+local function ClearContent()
+	for _, c in ipairs(Content:GetChildren()) do
+		c:Destroy()
+	end
+end
+
+local function CreateScrollingFrame(parent)
+	local sf = Instance.new("ScrollingFrame")
+	sf.Size = UDim2.new(1, 0, 1, 0)
+	sf.BackgroundColor3 = Color3.fromRGB(13, 13, 19)
+	sf.BorderSizePixel = 0
+	sf.ScrollBarThickness = 4
+	sf.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	sf.CanvasSize = UDim2.new(0, 0, 0, 0)
+	sf.Parent = parent or Content
+	Instance.new("UIListLayout", sf).Padding = UDim.new(0, 3)
+	Instance.new("UICorner", sf).CornerRadius = UDim.new(0, 8)
+	return sf
+end
+
+local function CreateLabel(text, parent, height)
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -10, 0, height or 22)
+	lbl.AutomaticSize = height and Enum.AutomaticSize.None or Enum.AutomaticSize.Y
+	lbl.BackgroundTransparency = 1
+	lbl.Text = text
+	lbl.TextColor3 = Color3.fromRGB(210, 210, 225)
+	lbl.TextSize = 13
+	lbl.Font = Enum.Font.Gotham
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.TextYAlignment = Enum.TextYAlignment.Top
+	lbl.TextWrapped = true
+	lbl.Parent = parent
+	return lbl
+end
+
+local function CreateButton(text, parent, callback)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, -10, 0, 32)
+	btn.BackgroundColor3 = Color3.fromRGB(40, 40, 52)
+	btn.Text = text
+	btn.TextColor3 = Color3.fromRGB(225, 225, 235)
+	btn.Font = Enum.Font.Gotham
+	btn.TextSize = 13
+	btn.TextTruncate = Enum.TextTruncate.AtEnd
+	btn.BorderSizePixel = 0
+	btn.Parent = parent
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+	btn.MouseButton1Click:Connect(callback)
+	return btn
+end
+
+local SelectedInstance = nil
+local RefreshContent
+
+local function CreateTabButton(name)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(0, 104, 1, -6)
+	btn.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
+	btn.Text = name
+	btn.TextColor3 = Color3.fromRGB(200, 200, 215)
+	btn.Font = Enum.Font.GothamMedium
+	btn.TextSize = 13
+	btn.BorderSizePixel = 0
+	btn.Parent = TabFrame
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+
+	btn.MouseButton1Click:Connect(function()
+		CurrentTab = name
+		for n, b in pairs(TabButtons) do
+			b.BackgroundColor3 = (n == name) and Color3.fromRGB(55, 110, 210) or Color3.fromRGB(35, 35, 45)
+		end
+		if RefreshContent then
+			RefreshContent()
+		end
+	end)
+	TabButtons[name] = btn
+end
+
+for _, name in ipairs(Tabs) do
+	CreateTabButton(name)
+end
+TabButtons["AI Chat"].BackgroundColor3 = Color3.fromRGB(55, 110, 210)
+
+local function CopyToClipboard(text)
+	if typeof(setclipboard) == "function" then
+		local ok = pcall(setclipboard, text)
+		if ok then return true end
+	end
+	if typeof(toclipboard) == "function" then
+		local ok = pcall(toclipboard, text)
+		if ok then return true end
+	end
+	return false
+end
+
+--==================================================
+--  EXPLORER / SCRIPTS / REMOTES / REMOTE SPY / PROPERTIES
+--==================================================
+local EXPLORER_MAX_DEPTH = 4
+local EXPLORER_MAX_NODES = 350
+
+local function BuildExplorer(parent, instance, depth, state)
+	depth = depth or 0
+	state = state or { count = 0 }
+	if depth > EXPLORER_MAX_DEPTH or state.count >= EXPLORER_MAX_NODES then
+		return
+	end
+	state.count += 1
+
+	local indent = string.rep("  ", depth)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, -8, 0, 24)
+	btn.BackgroundColor3 = (SelectedInstance == instance) and Color3.fromRGB(50, 85, 165) or Color3.fromRGB(22, 22, 30)
+	btn.Text = indent .. instance.Name .. " [" .. instance.ClassName .. "]"
+	btn.TextColor3 = Color3.fromRGB(200, 200, 215)
+	btn.Font = Enum.Font.Code
+	btn.TextSize = 12
+	btn.TextXAlignment = Enum.TextXAlignment.Left
+	btn.TextTruncate = Enum.TextTruncate.AtEnd
+	btn.BorderSizePixel = 0
+	btn.Parent = parent
+
+	btn.MouseButton1Click:Connect(function()
+		SelectedInstance = instance
+		for _, c in ipairs(parent:GetChildren()) do
+			if c:IsA("TextButton") then
+				c.BackgroundColor3 = Color3.fromRGB(22, 22, 30)
+			end
+		end
+		btn.BackgroundColor3 = Color3.fromRGB(50, 85, 165)
+	end)
+
+	local okChildren, children = pcall(function()
+		return instance:GetChildren()
+	end)
+	if okChildren and children then
+		for _, child in ipairs(children) do
+			if state.count >= EXPLORER_MAX_NODES then
+				break
+			end
+			BuildExplorer(parent, child, depth + 1, state)
+		end
+	end
+end
+
+local function RefreshScripts(sf)
+	local list = {}
+	for _, obj in ipairs(game:GetDescendants()) do
+		if obj:IsA("LuaSourceContainer") then
+			table.insert(list, obj)
+		end
+	end
+	table.sort(list, function(a, b)
+		return a:GetFullName() < b:GetFullName()
+	end)
+	for _, scr in ipairs(list) do
+		CreateButton(scr.ClassName .. " -> " .. scr:GetFullName(), sf, function()
+			SelectedInstance = scr
+		end)
+	end
+end
+
+local function RefreshRemotes(sf)
+	local list = {}
+	for _, obj in ipairs(game:GetDescendants()) do
+		if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") or obj:IsA("BindableEvent") or obj:IsA("BindableFunction") then
+			table.insert(list, obj)
+		end
+	end
+	table.sort(list, function(a, b)
+		return a:GetFullName() < b:GetFullName()
+	end)
+	for _, rem in ipairs(list) do
+		CreateButton(rem.ClassName .. " -> " .. rem:GetFullName(), sf, function()
+			SelectedInstance = rem
+		end)
+	end
+end
+
+local function RefreshRemoteSpy()
+	local filtered = getFilteredLogs()
+
+	local header = Instance.new("Frame")
+	header.Size = UDim2.new(1, 0, 0, 104)
+	header.BackgroundColor3 = Color3.fromRGB(25, 25, 33)
+	header.BorderSizePixel = 0
+	header.Parent = Content
+	Instance.new("UICorner", header).CornerRadius = UDim.new(0, 8)
+
+	CreateLabel(
+		string.format(
+			"Spy: %s  |  Showing: %d / %d  |  Method: %s",
+			SpyState.StatusText,
+			#filtered,
+			#SpyState.Logs,
+			SpyState.MethodFilter
+		),
+		header,
+		20
+	).Position = UDim2.new(0, 8, 0, 4)
+
+	local filterRow = Instance.new("Frame")
+	filterRow.Size = UDim2.new(1, -16, 0, 30)
+	filterRow.Position = UDim2.new(0, 8, 0, 28)
+	filterRow.BackgroundTransparency = 1
+	filterRow.Parent = header
+
+	local methodBtn = Instance.new("TextButton")
+	methodBtn.Size = UDim2.new(0, 138, 1, 0)
+	methodBtn.Position = UDim2.new(0, 0, 0, 0)
+	methodBtn.BackgroundColor3 = (SpyState.MethodFilter == "FireServer" and Color3.fromRGB(65, 130, 215))
+		or (SpyState.MethodFilter == "InvokeServer" and Color3.fromRGB(130, 85, 200))
+		or Color3.fromRGB(45, 50, 65)
+	methodBtn.Text = "Method: " .. SpyState.MethodFilter
+	methodBtn.TextColor3 = Color3.new(1, 1, 1)
+	methodBtn.Font = Enum.Font.GothamBold
+	methodBtn.TextSize = 12
+	methodBtn.BorderSizePixel = 0
+	methodBtn.Parent = filterRow
+	Instance.new("UICorner", methodBtn).CornerRadius = UDim.new(0, 6)
+
+	local searchBox = Instance.new("TextBox")
+	searchBox.Size = UDim2.new(1, -214, 1, 0)
+	searchBox.Position = UDim2.new(0, 144, 0, 0)
+	searchBox.BackgroundColor3 = Color3.fromRGB(15, 15, 21)
+	searchBox.TextColor3 = Color3.fromRGB(230, 230, 240)
+	searchBox.PlaceholderText = "Filter remote name or arg..."
+	searchBox.PlaceholderColor3 = Color3.fromRGB(115, 115, 135)
+	searchBox.Text = SpyState.FilterText
+	searchBox.TextSize = 12
+	searchBox.Font = Enum.Font.Code
+	searchBox.TextXAlignment = Enum.TextXAlignment.Left
+	searchBox.ClearTextOnFocus = false
+	searchBox.Parent = filterRow
+	Instance.new("UICorner", searchBox).CornerRadius = UDim.new(0, 6)
+
+	local clearFilterBtn = Instance.new("TextButton")
+	clearFilterBtn.Size = UDim2.new(0, 64, 1, 0)
+	clearFilterBtn.Position = UDim2.new(1, -64, 0, 0)
+	clearFilterBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 76)
+	clearFilterBtn.Text = "Reset"
+	clearFilterBtn.TextColor3 = Color3.new(1, 1, 1)
+	clearFilterBtn.Font = Enum.Font.GothamBold
+	clearFilterBtn.TextSize = 12
+	clearFilterBtn.BorderSizePixel = 0
+	clearFilterBtn.Parent = filterRow
+	Instance.new("UICorner", clearFilterBtn).CornerRadius = UDim.new(0, 6)
+
+	methodBtn.MouseButton1Click:Connect(function()
+		cycleMethodFilter()
+		RefreshContent()
+	end)
+
+	searchBox.FocusLost:Connect(function()
+		SpyState.FilterText = searchBox.Text
+		RefreshContent()
+	end)
+
+	clearFilterBtn.MouseButton1Click:Connect(function()
+		SpyState.FilterText = ""
+		SpyState.MethodFilter = "ALL"
+		RefreshContent()
+	end)
+
+	local btnRow = Instance.new("Frame")
+	btnRow.Size = UDim2.new(1, -16, 0, 30)
+	btnRow.Position = UDim2.new(0, 8, 0, 66)
+	btnRow.BackgroundTransparency = 1
+	btnRow.Parent = header
+
+	local layout = Instance.new("UIListLayout")
+	layout.FillDirection = Enum.FillDirection.Horizontal
+	layout.Padding = UDim.new(0, 6)
+	layout.Parent = btnRow
+
+	local function makeSmallBtn(labelText, bgColor, cb)
+		local b = Instance.new("TextButton")
+		b.Size = UDim2.new(0, 110, 1, 0)
+		b.BackgroundColor3 = bgColor
+		b.Text = labelText
+		b.TextColor3 = Color3.new(1, 1, 1)
+		b.Font = Enum.Font.GothamBold
+		b.TextSize = 12
+		b.BorderSizePixel = 0
+		b.Parent = btnRow
+		Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+		b.MouseButton1Click:Connect(cb)
+		return b
+	end
+
+	makeSmallBtn(SpyState.Paused and "Resume" or "Pause", SpyState.Paused and Color3.fromRGB(50, 165, 80) or Color3.fromRGB(170, 120, 35), function()
+		SpyState.Paused = not SpyState.Paused
+		RefreshContent()
+	end)
+
+	makeSmallBtn("Apply Filter", Color3.fromRGB(55, 110, 210), function()
+		SpyState.FilterText = searchBox.Text
+		RefreshContent()
+	end)
+
+	makeSmallBtn("Copy Logs", Color3.fromRGB(45, 95, 165), function()
+		local activeSet = getFilteredLogs()
+		if #activeSet > 0 then
+			local texts = {}
+			for _, item in ipairs(activeSet) do
+				table.insert(texts, item.Text)
+			end
+			CopyToClipboard(table.concat(texts, "\n\n"))
+		end
+	end)
+
+	makeSmallBtn("Clear Logs", Color3.fromRGB(175, 55, 55), function()
+		table.clear(SpyState.Logs)
+		RefreshContent()
+	end)
+
+	local logHolder = Instance.new("Frame")
+	logHolder.Size = UDim2.new(1, 0, 1, -110)
+	logHolder.Position = UDim2.new(0, 0, 0, 110)
+	logHolder.BackgroundTransparency = 1
+	logHolder.Parent = Content
+
+	local sf = CreateScrollingFrame(logHolder)
+	if #filtered == 0 then
+		CreateLabel("No matching FireServer or InvokeServer calls. Adjust the method/text filter or trigger a test action.", sf)
+		return
+	end
+
+	for i = #filtered, 1, -1 do
+		local entryLbl = CreateLabel(filtered[i].Text, sf)
+		entryLbl.Font = Enum.Font.Code
+		entryLbl.TextSize = 12
+	end
+end
+
+local function RefreshProperties(sf)
+	if not SelectedInstance or not SelectedInstance.Parent then
+		CreateLabel("Select a valid instance in Explorer, Scripts, or Remotes first.", sf)
+		return
+	end
+	CreateLabel("Name: " .. SelectedInstance.Name, sf)
+	CreateLabel("Path: " .. SelectedInstance:GetFullName(), sf)
+	CreateLabel("Class: " .. SelectedInstance.ClassName, sf)
+	if SelectedInstance:IsA("ValueBase") then
+		pcall(function()
+			CreateLabel("Value: " .. tostring(SelectedInstance.Value), sf)
+		end)
+	end
+	CreateLabel("------------------------", sf)
+	CreateLabel("-- Attributes --", sf)
+	local okAttr, attrs = pcall(function()
+		return SelectedInstance:GetAttributes()
+	end)
+	if okAttr and attrs then
+		local count = 0
+		for k, v in pairs(attrs) do
+			count += 1
+			CreateLabel(tostring(k) .. " = " .. tostring(v), sf)
+		end
+		if count == 0 then
+			CreateLabel("(none)", sf)
+		end
+	end
+end
+
+--==================================================
+--  AI CORE & CHAT UI
+--==================================================
+local ChatHistory = {}
+local function AddChat(role, text)
+	table.insert(ChatHistory, { Role = role, Text = text })
+	if #ChatHistory > 40 then
+		table.remove(ChatHistory, 1)
+	end
+end
+
+local function GenerateFromMessage(msg)
+	local rawMsg = tostring(msg or "")
+	local lowerMsg = string.lower(rawMsg)
+	local lines = {}
+	local code = nil
+
+	local function add(t)
+		table.insert(lines, t)
+	end
+
+	add("Game: " .. (GameInfo.Name or "Unknown"))
+	add("PlaceId: " .. tostring(GameInfo.PlaceId))
+	add("")
+
+	if Pending.Feature and Pending.WithGUI == nil then
+		if string.find(lowerMsg, "no gui", 1, true) or string.find(lowerMsg, "without", 1, true) or string.find(lowerMsg, "raw", 1, true) or lowerMsg == "no" then
+			Pending.WithGUI = false
+			add("Understood — generating without GUI...")
+		elseif string.find(lowerMsg, "with gui", 1, true) or string.find(lowerMsg, "gui", 1, true) or lowerMsg == "yes" then
+			Pending.WithGUI = true
+			add("Understood — generating with GUI...")
+		else
+			add("Please reply with:")
+			add("• with gui")
+			add("• no gui")
+			return table.concat(lines, "\n")
+		end
+	elseif not Pending.Feature then
+		local keywords = {}
+		for word in lowerMsg:gmatch("%w+") do
+			if #word > 2 then
+				table.insert(keywords, word)
+			end
+		end
+
+		add("Investigating the game for relevant systems...")
+		local findings = investigate(keywords)
+		Pending.Findings = findings
+		Pending.OriginalRequest = lowerMsg
+
+		local total = #findings.Attributes + #findings.Values + #findings.Remotes + #findings.UI
+		if total > 0 then
+			add("Investigation results:")
+			if #findings.Attributes > 0 then
+				add("Attributes found:")
+				for i, a in ipairs(findings.Attributes) do
+					if i <= 6 then add("  • " .. a.Name .. " on " .. a.Path) end
+				end
+			end
+			if #findings.Values > 0 then
+				add("Values found:")
+				for i, v in ipairs(findings.Values) do
+					if i <= 6 then add("  • " .. v.Name .. " (" .. v.Type .. ") -> " .. v.Path) end
+				end
+			end
+			if #findings.Remotes > 0 then
+				add("Remotes found:")
+				for i, r in ipairs(findings.Remotes) do
+					if i <= 6 then add("  • " .. r.Name .. " -> " .. r.Path) end
+				end
+			end
+			if #findings.UI > 0 then
+				add("Related UI elements:")
+				for i, u in ipairs(findings.UI) do
+					if i <= 4 then add("  • " .. u.Name .. " -> " .. u.Path) end
+				end
+			end
+		else
+			add("No strongly matching attributes, values, or remotes found for the keywords in your request.")
+			add("I can still create a general implementation.")
+		end
+
+		add("")
+
+		if string.find(lowerMsg, "silent aim", 1, true) or string.find(lowerMsg, "silentaim", 1, true) or (string.find(lowerMsg, "aim", 1, true) and string.find(lowerMsg, "fov", 1, true)) then
+			Pending.Feature = "silentaim"
+			add("Aim assist + FOV requested.")
+			add("Reply: with gui   or   no gui")
+			return table.concat(lines, "\n")
+		elseif string.find(lowerMsg, "speed", 1, true) or string.find(lowerMsg, "walkspeed", 1, true) then
+			Pending.Feature = "speed"
+			add("Speed modification requested.")
+			add("Reply: with gui   or   no gui")
+			return table.concat(lines, "\n")
+		elseif string.find(lowerMsg, "stamina", 1, true) or string.find(lowerMsg, "energy", 1, true) or string.find(lowerMsg, "fatigue", 1, true) then
+			Pending.Feature = "stamina"
+			Pending.WithGUI = false
+		elseif string.find(lowerMsg, "esp", 1, true) or string.find(lowerMsg, "highlight", 1, true) then
+			Pending.Feature = "esp"
+			Pending.WithGUI = false
+		elseif string.find(lowerMsg, "fly", 1, true) then
+			Pending.Feature = "fly"
+			Pending.WithGUI = false
+		elseif string.find(lowerMsg, "noclip", 1, true) then
+			Pending.Feature = "noclip"
+			Pending.WithGUI = false
+		else
+			Pending.Feature = "custom"
+			Pending.WithGUI = false
+			add("Custom request detected — generating an investigation scaffold.")
+		end
+	end
+
+	if Pending.Feature and Pending.WithGUI ~= nil then
+		code = buildSnippet(Pending.Feature, Pending.WithGUI)
+		add(string.upper(Pending.Feature) .. " script generated.")
+
+		Pending.Feature = nil
+		Pending.WithGUI = nil
+		Pending.Findings = nil
+	end
+
+	if code then
+		print("\n========== GENERATED SCRIPT ==========\n")
+		print(code)
+		print("=====================================\n")
+		if CopyToClipboard(code) then
+			add("")
+			add("Script copied to clipboard.")
+		else
+			add("")
+			add("(Printed to console)")
+		end
+	end
+
+	return table.concat(lines, "\n")
+end
+
+local function RefreshAIChat()
+	ClearContent()
+
+	local info = Instance.new("Frame")
+	info.Size = UDim2.new(1, 0, 0, 48)
+	info.BackgroundColor3 = Color3.fromRGB(25, 25, 33)
+	info.BorderSizePixel = 0
+	info.Parent = Content
+	Instance.new("UICorner", info).CornerRadius = UDim.new(0, 8)
+
+	CreateLabel("Game: " .. (GameInfo.Name or "Loading..."), info, 18).Position = UDim2.new(0, 8, 0, 4)
+	CreateLabel("PlaceId: " .. tostring(GameInfo.PlaceId) .. "  |  Drag window to move", info, 15).Position = UDim2.new(0, 8, 0, 24)
+
+	local chatFrame = CreateScrollingFrame()
+	chatFrame.Size = UDim2.new(1, 0, 1, -104)
+	chatFrame.Position = UDim2.new(0, 0, 0, 54)
+	chatFrame.BackgroundColor3 = Color3.fromRGB(12, 12, 18)
+
+	for _, msg in ipairs(ChatHistory) do
+		local bubble = Instance.new("Frame")
+		bubble.Size = UDim2.new(0.95, 0, 0, 0)
+		bubble.AutomaticSize = Enum.AutomaticSize.Y
+		bubble.BackgroundColor3 = msg.Role == "user" and Color3.fromRGB(40, 75, 160) or Color3.fromRGB(32, 32, 42)
+		bubble.BorderSizePixel = 0
+		bubble.Parent = chatFrame
+		Instance.new("UICorner", bubble).CornerRadius = UDim.new(0, 8)
+
+		local pad = Instance.new("UIPadding", bubble)
+		pad.PaddingLeft = UDim.new(0, 10)
+		pad.PaddingRight = UDim.new(0, 10)
+		pad.PaddingTop = UDim.new(0, 8)
+		pad.PaddingBottom = UDim.new(0, 8)
+
+		local txt = Instance.new("TextLabel")
+		txt.Size = UDim2.new(1, 0, 0, 0)
+		txt.AutomaticSize = Enum.AutomaticSize.Y
+		txt.BackgroundTransparency = 1
+		txt.Text = (msg.Role == "user" and "You: " or "AI: ") .. msg.Text
+		txt.TextColor3 = Color3.fromRGB(230, 230, 240)
+		txt.TextSize = 13
+		txt.Font = Enum.Font.Gotham
+		txt.TextXAlignment = Enum.TextXAlignment.Left
+		txt.TextWrapped = true
+		txt.Parent = bubble
+	end
+
+	local inputBar = Instance.new("Frame")
+	inputBar.Size = UDim2.new(1, 0, 0, 44)
+	inputBar.Position = UDim2.new(0, 0, 1, -48)
+	inputBar.BackgroundColor3 = Color3.fromRGB(25, 25, 33)
+	inputBar.BorderSizePixel = 0
+	inputBar.Parent = Content
+	Instance.new("UICorner", inputBar).CornerRadius = UDim.new(0, 8)
+
+	local input = Instance.new("TextBox")
+	input.Size = UDim2.new(1, -90, 1, -10)
+	input.Position = UDim2.new(0, 8, 0, 5)
+	input.BackgroundColor3 = Color3.fromRGB(16, 16, 22)
+	input.TextColor3 = Color3.fromRGB(230, 230, 240)
+	input.PlaceholderText = "Describe what you want... (AI will investigate first)"
+	input.PlaceholderColor3 = Color3.fromRGB(110, 110, 130)
+	input.Text = ""
+	input.TextSize = 14
+	input.Font = Enum.Font.Gotham
+	input.ClearTextOnFocus = false
+	input.Parent = inputBar
+	Instance.new("UICorner", input).CornerRadius = UDim.new(0, 6)
+
+	local sendBtn = Instance.new("TextButton")
+	sendBtn.Size = UDim2.new(0, 74, 1, -10)
+	sendBtn.Position = UDim2.new(1, -82, 0, 5)
+	sendBtn.BackgroundColor3 = Color3.fromRGB(55, 115, 220)
+	sendBtn.Text = "Send"
+	sendBtn.TextColor3 = Color3.new(1, 1, 1)
+	sendBtn.Font = Enum.Font.GothamBold
+	sendBtn.TextSize = 14
+	sendBtn.Parent = inputBar
+	Instance.new("UICorner", sendBtn).CornerRadius = UDim.new(0, 6)
+
+	local function sendMessage()
+		local text = input.Text
+		if text == "" then return end
+		input.Text = ""
+		AddChat("user", text)
+		local reply = GenerateFromMessage(text)
+		AddChat("ai", reply)
+		RefreshContent()
+	end
+
+	sendBtn.MouseButton1Click:Connect(sendMessage)
+	input.FocusLost:Connect(function(enter)
+		if enter then sendMessage() end
+	end)
+end
+
+--==================================================
+--  CONSOLE + MAIN
+--==================================================
+local ConsoleLogs = {}
+local oldPrint = print
+print = function(...)
+	local t = {}
+	for i = 1, select("#", ...) do
+		t[i] = tostring(select(i, ...))
+	end
+	table.insert(ConsoleLogs, os.date("%H:%M:%S") .. "  " .. table.concat(t, "  "))
+	if #ConsoleLogs > 80 then
+		table.remove(ConsoleLogs, 1)
+	end
+	oldPrint(...)
+end
+
+local function RefreshConsole(sf)
+	CreateButton("Clear Console", sf, function()
+		table.clear(ConsoleLogs)
+		RefreshContent()
+	end)
+	for i = #ConsoleLogs, 1, -1 do
+		CreateLabel(ConsoleLogs[i], sf)
+	end
+end
+
+RefreshContent = function()
+	if CurrentTab == "AI Chat" then
+		RefreshAIChat()
+		return
+	end
+	ClearContent()
+	if CurrentTab == "Remote Spy" then
+		RefreshRemoteSpy()
+		return
+	end
+	local sf = CreateScrollingFrame()
+	if CurrentTab == "Explorer" then
+		local state = { count = 0 }
+		for _, service in ipairs({ workspace, Players, ReplicatedStorage, PlayerGui }) do
+			BuildExplorer(sf, service, 0, state)
+		end
+	elseif CurrentTab == "Scripts" then
+		RefreshScripts(sf)
+	elseif CurrentTab == "Remotes" then
+		RefreshRemotes(sf)
+	elseif CurrentTab == "Properties" then
+		RefreshProperties(sf)
+	elseif CurrentTab == "Console" then
+		RefreshConsole(sf)
+	end
+end
+
+AddChat("ai", "Analysis AI ready.\nI will investigate the actual game before creating anything.\n\nExample: silent aim fov")
+RefreshContent()
+
+CloseBtn.MouseButton1Click:Connect(function()
+	ScreenGui.Enabled = false
+end)
+
+UserInputService.InputBegan:Connect(function(input, gpe)
+	if gpe then return end
+	if input.KeyCode == TOGGLE_KEY then
+		ScreenGui.Enabled = not ScreenGui.Enabled
+	end
+end)
+
+print("Game Analysis AI Part 2 loaded | RightShift to toggle")
